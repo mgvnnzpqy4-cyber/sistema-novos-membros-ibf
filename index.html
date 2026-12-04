@@ -297,12 +297,56 @@
       return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
     };
 
-    const getWhatsAppUrl = (phone, messageText = '') => {
-      const digits = (phone || '').replace(/\D/g, '');
-      if (!digits) return '';
-      const fullNumber = digits.startsWith('55') && digits.length >= 12 ? digits : `55${digits}`;
-      const encodedMsg = messageText ? `?text=${encodeURIComponent(messageText)}` : '';
-      return `https://wa.me/${fullNumber}${encodedMsg}`;
+    const formatCepBR = (value) => {
+      const digits = (value || '').replace(/\D/g, '').slice(0, 8);
+      if (digits.length <= 5) return digits;
+      return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+    };
+
+    const formatAddressDisplay = (val) => {
+      if (!val) return '';
+      if (typeof val === 'string') return val;
+      if (typeof val === 'object') {
+        const parts = [];
+        const streetLine = [val.rua, val.numero].filter(Boolean).join(', ');
+        if (streetLine) parts.push(streetLine);
+        if (val.complemento) parts.push(val.complemento);
+        if (val.bairro) parts.push(val.bairro);
+        const cityState = [val.cidade, val.uf].filter(Boolean).join('/');
+        if (cityState) parts.push(cityState);
+        if (val.cep) parts.push(`CEP: ${val.cep}`);
+        return parts.join(' - ');
+      }
+      return String(val);
+    };
+
+    const formatDateWithAge = (dateStr, label = '') => {
+      if (!dateStr || typeof dateStr !== 'string') return dateStr;
+      let day, month, year;
+      const isoMatch = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const brMatch = dateStr.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (isoMatch) {
+        [, year, month, day] = isoMatch;
+      } else if (brMatch) {
+        [, day, month, year] = brMatch;
+      } else {
+        return dateStr;
+      }
+      const formatted = `${day}/${month}/${year}`;
+      const isBirthDate = (label || '').toLowerCase().includes('nascimento') || (label || '').toLowerCase().includes('nasc');
+      if (!isBirthDate) return formatted;
+
+      const birthDate = new Date(Number(year), Number(month) - 1, Number(day));
+      const today = new Date();
+      let age = today.getFullYear() - birthDate.getFullYear();
+      const mDiff = today.getMonth() - birthDate.getMonth();
+      if (mDiff < 0 || (mDiff === 0 && today.getDate() < birthDate.getDate())) {
+        age--;
+      }
+      if (!isNaN(age) && age >= 0 && age <= 130) {
+        return `${formatted} (${age} ${age === 1 ? 'ano' : 'anos'})`;
+      }
+      return formatted;
     };
 
     const isLessonAttended = (cand, lessonId) => {
@@ -352,6 +396,14 @@
       return `${base}#autocadastro=${targetClass}`;
     };
 
+    const getWhatsAppUrl = (phone, message = '') => {
+      const digits = (phone || '').replace(/\D/g, '');
+      if (!digits) return '';
+      const fullPhone = digits.startsWith('55') && digits.length >= 12 ? digits : `55${digits}`;
+      const encodedMsg = message ? `?text=${encodeURIComponent(message)}` : '';
+      return `https://wa.me/${fullPhone}${encodedMsg}`;
+    };
+
     function WhatsAppButton({ phone, candidateName, customMessage, compact = false }) {
       const url = getWhatsAppUrl(
         phone,
@@ -392,6 +444,12 @@
       const [lessons, setLessons] = useState(INITIAL_LESSONS);
       const [interviewQuestions, setInterviewQuestions] = useState(INITIAL_INTERVIEW_QUESTIONS);
       const [candidates, setCandidates] = useState(INITIAL_CANDIDATES);
+      const [formConfig, setFormConfig] = useState({
+        customTitle: '',
+        subtitle: 'Preencha atentamente os dados abaixo para o processo de membresia.',
+        description: '',
+        accentColor: '#059669'
+      });
 
       const [adminTab, setAdminTab] = useState('dashboard');
       const [integracaoTab, setIntegracaoTab] = useState('formulario');
@@ -486,6 +544,12 @@
           }
         }, (err) => console.warn("candidates sync err:", err));
 
+        const unsubFormConfig = baseCol('sys_settings').doc('registration_form').onSnapshot((docSnap) => {
+          if (docSnap.exists) {
+            setFormConfig(prev => ({ ...prev, ...docSnap.data() }));
+          }
+        }, (err) => console.warn("formConfig sync err:", err));
+
         return () => {
           unsubUsers();
           unsubClasses();
@@ -493,6 +557,7 @@
           unsubLessons();
           unsubIntQuestions();
           unsubCandidates();
+          unsubFormConfig();
         };
       }, [db]);
 
@@ -599,6 +664,7 @@
           if (idx >= 0) {
             const copy = [...prev];
             copy[idx] = q;
+            copy.sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
             return copy;
           }
           return [...prev, q];
@@ -609,6 +675,24 @@
           } catch (e) {
             console.error("Erro ao salvar pergunta na nuvem:", e);
             showToast("Erro ao salvar pergunta na nuvem.", "error");
+          }
+        }
+      };
+
+      const reorderQuestions = async (reorderedList) => {
+        const updatedList = reorderedList.map((item, idx) => ({ ...item, order: idx }));
+        setQuestions(updatedList);
+        if (db) {
+          try {
+            const batch = db.batch();
+            const colRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('sys_questions');
+            updatedList.forEach(item => {
+              batch.set(colRef.doc(item.id), { ...item, order: item.order }, { merge: true });
+            });
+            await batch.commit();
+          } catch (e) {
+            console.error("Erro ao reordenar perguntas na nuvem:", e);
+            showToast("Erro ao salvar nova ordem na nuvem.", "error");
           }
         }
       };
@@ -663,6 +747,7 @@
           if (idx >= 0) {
             const copy = [...prev];
             copy[idx] = iq;
+            copy.sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
             return copy;
           }
           return [...prev, iq];
@@ -673,6 +758,24 @@
           } catch (e) {
             console.error("Erro ao salvar critério na nuvem:", e);
             showToast("Erro ao salvar critério na nuvem.", "error");
+          }
+        }
+      };
+
+      const reorderInterviewQuestions = async (reorderedList) => {
+        const updatedList = reorderedList.map((item, idx) => ({ ...item, order: idx }));
+        setInterviewQuestions(updatedList);
+        if (db) {
+          try {
+            const batch = db.batch();
+            const colRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('sys_interview_questions');
+            updatedList.forEach(item => {
+              batch.set(colRef.doc(item.id), { ...item, order: item.order }, { merge: true });
+            });
+            await batch.commit();
+          } catch (e) {
+            console.error("Erro ao reordenar critérios na nuvem:", e);
+            showToast("Erro ao salvar nova ordem na nuvem.", "error");
           }
         }
       };
@@ -717,6 +820,18 @@
           } catch (e) {
             console.error("Erro ao apagar usuário na nuvem:", e);
             showToast("Erro ao apagar usuário na nuvem.", "error");
+          }
+        }
+      };
+
+      const saveFormConfig = async (newCfg) => {
+        setFormConfig(newCfg);
+        if (db) {
+          try {
+            await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('sys_settings').doc('registration_form').set(newCfg, { merge: true });
+          } catch (e) {
+            console.error("Erro ao salvar configuração do formulário:", e);
+            showToast("Erro ao sincronizar configuração do formulário.", "error");
           }
         }
       };
@@ -793,6 +908,7 @@
                 onSubmitCandidate={saveCandidate}
                 showToast={showToast}
                 isSelfService={true}
+                formConfig={formConfig}
               />
             </main>
           </div>
@@ -956,6 +1072,7 @@
             {currentUser.role === 'integracao' && (
               <IntegracaoView
                 activeClass={activeClass}
+                classes={classes}
                 questions={questions}
                 candidates={classCandidates}
                 onSubmitCandidate={saveCandidate}
@@ -966,6 +1083,7 @@
                 copySelfRegLink={copySelfRegLink}
                 onOpenPublicSelfReg={() => setIsPublicSelfReg(true)}
                 onOpenLightbox={(src, title) => setLightboxPhoto({ src, title })}
+                formConfig={formConfig}
               />
             )}
 
@@ -996,12 +1114,14 @@
                 removeClass={removeClass}
                 questions={questions}
                 saveQuestion={saveQuestion}
+                reorderQuestions={reorderQuestions}
                 removeQuestion={removeQuestion}
                 lessons={classLessons}
                 saveLesson={saveLesson}
                 removeLesson={removeLesson}
                 interviewQuestions={interviewQuestions}
                 saveInterviewQuestion={saveInterviewQuestion}
+                reorderInterviewQuestions={reorderInterviewQuestions}
                 removeInterviewQuestion={removeInterviewQuestion}
                 candidates={classCandidates}
                 saveCandidate={saveCandidate}
@@ -1017,6 +1137,8 @@
                 onOpenLightbox={(src, title) => setLightboxPhoto({ src, title })}
                 currentCalendarDate={currentCalendarDate}
                 setCurrentCalendarDate={setCurrentCalendarDate}
+                formConfig={formConfig}
+                saveFormConfig={saveFormConfig}
               />
             )}
 
@@ -1059,9 +1181,9 @@
 
     // --- VISÃO DA INTEGRAÇÃO ---
     function IntegracaoView({
-      activeClass, questions, candidates, onSubmitCandidate,
+      activeClass, classes, questions, candidates, onSubmitCandidate,
       integracaoTab, setIntegracaoTab, showToast, getSelfRegUrl, copySelfRegLink,
-      onOpenPublicSelfReg, onOpenLightbox
+      onOpenPublicSelfReg, onOpenLightbox, formConfig
     }) {
       const [searchTerm, setSearchTerm] = useState('');
       const [detailModalCand, setDetailModalCand] = useState(null);
@@ -1145,6 +1267,7 @@
               onSubmitCandidate={onSubmitCandidate}
               showToast={showToast}
               isSelfService={false}
+              formConfig={formConfig}
             />
           )}
 
@@ -1172,6 +1295,7 @@
                   <thead>
                     <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
                       <th className="p-3.5">Candidato</th>
+                      <th className="p-3.5">Turma</th>
                       <th className="p-3.5">WhatsApp</th>
                       <th className="p-3.5">Vínculo de Casal</th>
                       <th className="p-3.5">Agendamento</th>
@@ -1180,7 +1304,7 @@
                   <tbody className="divide-y divide-zinc-200">
                     {filteredList.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="p-8 text-center text-zinc-500 text-xs">Nenhum inscrito encontrado.</td>
+                        <td colSpan={5} className="p-8 text-center text-zinc-500 text-xs">Nenhum inscrito encontrado.</td>
                       </tr>
                     ) : (
                       filteredList.map(cand => {
@@ -1188,6 +1312,7 @@
                         const photo = getCandidatePhoto(cand, questions);
                         const phone = getCandidatePhone(cand);
                         const spouse = cand.spouseId ? candidates.find(c => c.id === cand.spouseId) : null;
+                        const candClass = (classes || []).find(c => c.id === cand.classId) || activeClass;
 
                         return (
                           <tr key={cand.id} className="hover:bg-zinc-50/80">
@@ -1213,6 +1338,12 @@
                                   {name}
                                 </span>
                               </div>
+                            </td>
+                            <td className="p-3.5">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-100 text-zinc-800 border border-zinc-200">
+                                <Icon name="layers" className="w-3.5 h-3.5 text-zinc-500" />
+                                <span>{candClass?.name || 'Sem turma'}</span>
+                              </span>
                             </td>
                             <td className="p-3.5">
                               <WhatsAppButton phone={phone} candidateName={name} compact />
@@ -1489,7 +1620,7 @@
     }
 
     // --- FORMULÁRIO DE INSCRIÇÃO ---
-    function RegistrationView({ activeClass, questions, existingCandidates, onSubmitCandidate, showToast, isSelfService }) {
+    function RegistrationView({ activeClass, questions, existingCandidates, onSubmitCandidate, showToast, isSelfService, formConfig }) {
       const [answers, setAnswers] = useState({});
       const [spouseAnswers, setSpouseAnswers] = useState({});
       const [isCouple, setIsCouple] = useState(false);
@@ -1502,6 +1633,7 @@
       const [preLinkedPartner, setPreLinkedPartner] = useState(null);
       const [uploadingField, setUploadingField] = useState(null);
       const [spouseUploadingField, setSpouseUploadingField] = useState(null);
+      const [cepLoadingMap, setCepLoadingMap] = useState({});
 
       const availableSpouses = useMemo(() => {
         return (existingCandidates || []).filter(c => {
@@ -1528,6 +1660,47 @@
       const handleSpouseChange = (qId, val, qType) => {
         const formatted = qType === 'phone' ? formatPhoneBR(val) : val;
         setSpouseAnswers(prev => ({ ...prev, [qId]: formatted }));
+      };
+
+      const handleAddressFieldChange = async (qId, fieldKey, rawValue, currentAnswers, onChangeHandler, isSpouse = false) => {
+        const currentAddr = (typeof currentAnswers[qId] === 'object' && currentAnswers[qId] !== null)
+          ? { ...currentAnswers[qId] }
+          : { cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' };
+
+        const value = fieldKey === 'cep' ? formatCepBR(rawValue) : rawValue;
+        const updatedAddr = { ...currentAddr, [fieldKey]: value };
+        onChangeHandler(qId, updatedAddr, 'address');
+
+        if (fieldKey === 'cep') {
+          const digits = value.replace(/\D/g, '');
+          if (digits.length === 8) {
+            const loadKey = `${isSpouse ? 'spouse-' : ''}${qId}`;
+            setCepLoadingMap(prev => ({ ...prev, [loadKey]: true }));
+            try {
+              const resp = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
+              if (resp.ok) {
+                const data = await resp.json();
+                if (!data.erro) {
+                  onChangeHandler(qId, {
+                    ...updatedAddr,
+                    cep: value,
+                    rua: data.logradouro || updatedAddr.rua || '',
+                    bairro: data.bairro || updatedAddr.bairro || '',
+                    cidade: data.localidade || updatedAddr.cidade || '',
+                    uf: data.uf || updatedAddr.uf || ''
+                  }, 'address');
+                  showToast('Endereço preenchido automaticamente pelo CEP!');
+                } else {
+                  showToast('CEP não encontrado. Preencha os campos manualmente.', 'error');
+                }
+              }
+            } catch (err) {
+              console.warn('Erro ao consultar ViaCEP:', err);
+            } finally {
+              setCepLoadingMap(prev => ({ ...prev, [loadKey]: false }));
+            }
+          }
+        }
       };
 
       const handlePhotoUpload = async (qId, file) => {
@@ -1641,6 +1814,129 @@
                   ))}
                 </select>
               )}
+
+              {q.type === 'address' && (() => {
+                const addrVal = (typeof currentAnswers[q.id] === 'object' && currentAnswers[q.id] !== null)
+                  ? currentAnswers[q.id]
+                  : { cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' };
+                const loadKey = `${isSpouse ? 'spouse-' : ''}${q.id}`;
+                const isLoadingCep = !!cepLoadingMap[loadKey];
+
+                return (
+                  <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          CEP (Opcional — preenche automático)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={addrVal.cep || ''}
+                            onChange={(e) => handleAddressFieldChange(q.id, 'cep', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
+                            placeholder="00000-000"
+                            className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
+                          />
+                          {isLoadingCep && (
+                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-emerald-600 animate-pulse">
+                              Buscando...
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          Rua / Logradouro {q.required && <span className="text-red-600">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          required={q.required}
+                          value={addrVal.rua || ''}
+                          onChange={(e) => handleAddressFieldChange(q.id, 'rua', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
+                          placeholder="Av. / Rua..."
+                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          Número {q.required && <span className="text-red-600">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          required={q.required}
+                          value={addrVal.numero || ''}
+                          onChange={(e) => handleAddressFieldChange(q.id, 'numero', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
+                          placeholder="Nº ou S/N"
+                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          Complemento (Opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={addrVal.complemento || ''}
+                          onChange={(e) => handleAddressFieldChange(q.id, 'complemento', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
+                          placeholder="Apto, Bloco, Casa..."
+                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                      <div className="sm:col-span-5">
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          Bairro {q.required && <span className="text-red-600">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          required={q.required}
+                          value={addrVal.bairro || ''}
+                          onChange={(e) => handleAddressFieldChange(q.id, 'bairro', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
+                          placeholder="Bairro"
+                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-5">
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          Cidade {q.required && <span className="text-red-600">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          required={q.required}
+                          value={addrVal.cidade || ''}
+                          onChange={(e) => handleAddressFieldChange(q.id, 'cidade', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
+                          placeholder="Cidade"
+                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          UF {q.required && <span className="text-red-600">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={2}
+                          required={q.required}
+                          value={addrVal.uf || ''}
+                          onChange={(e) => handleAddressFieldChange(q.id, 'uf', e.target.value.toUpperCase(), currentAnswers, onChangeHandler, isSpouse)}
+                          placeholder="CE"
+                          className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 uppercase focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Renderização recursiva da pergunta derivada (se preenchida e atender ao gatilho) */}
@@ -1776,10 +2072,19 @@
       return (
         <div className="max-w-2xl mx-auto">
           <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
-            <div className="h-2 bg-emerald-600 w-full" />
-            <div className="p-6 sm:p-8 border-b border-zinc-200">
-              <h1 className="text-2xl font-bold text-zinc-950">{activeClass.name}</h1>
-              <p className="text-sm text-zinc-600 mt-1">Preencha atentamente os dados abaixo para o processo de membresia.</p>
+            <div className="h-2 w-full" style={{ backgroundColor: formConfig?.accentColor || '#059669' }} />
+            <div className="p-6 sm:p-8 border-b border-zinc-200 space-y-2.5">
+              <h1 className="text-2xl font-bold text-zinc-950">
+                {formConfig?.customTitle?.trim() || activeClass?.name}
+              </h1>
+              <p className="text-sm text-zinc-600">
+                {formConfig?.subtitle !== undefined ? formConfig.subtitle : 'Preencha atentamente os dados abaixo para o processo de membresia.'}
+              </p>
+              {formConfig?.description && formConfig.description.trim() !== '' && (
+                <div className="mt-3 p-4 rounded-xl bg-zinc-50 border border-zinc-200/80 text-xs sm:text-sm text-zinc-700 leading-relaxed whitespace-pre-line">
+                  {formConfig.description}
+                </div>
+              )}
             </div>
 
             {submittedSuccess ? (
@@ -2165,6 +2470,72 @@
                   <form onSubmit={handleSaveEditedAnswers} className="space-y-3 pt-2">
                     {questions.map(q => {
                       if (q.type === 'photo') return null;
+                      if (q.type === 'address') {
+                        const addr = (typeof editedAnswers[q.id] === 'object' && editedAnswers[q.id] !== null)
+                          ? editedAnswers[q.id]
+                          : { cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' };
+                        return (
+                          <div key={q.id} className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
+                            <label className="block text-xs font-bold text-zinc-800">{q.label}</label>
+                            <div className="grid grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                placeholder="CEP"
+                                value={addr.cep || ''}
+                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, cep: formatCepBR(e.target.value) } }))}
+                                className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Rua / Logradouro"
+                                value={addr.rua || ''}
+                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, rua: e.target.value } }))}
+                                className="col-span-2 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                placeholder="Número"
+                                value={addr.numero || ''}
+                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, numero: e.target.value } }))}
+                                className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Complemento"
+                                value={addr.complemento || ''}
+                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, complemento: e.target.value } }))}
+                                className="col-span-2 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div className="grid grid-cols-12 gap-2">
+                              <input
+                                type="text"
+                                placeholder="Bairro"
+                                value={addr.bairro || ''}
+                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, bairro: e.target.value } }))}
+                                className="col-span-5 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Cidade"
+                                value={addr.cidade || ''}
+                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, cidade: e.target.value } }))}
+                                className="col-span-5 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                              <input
+                                type="text"
+                                maxLength={2}
+                                placeholder="UF"
+                                value={addr.uf || ''}
+                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, uf: e.target.value.toUpperCase() } }))}
+                                className="col-span-2 px-2 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs uppercase"
+                              />
+                            </div>
+                          </div>
+                        );
+                      }
                       return (
                         <div key={q.id}>
                           <label className="block text-xs font-semibold text-zinc-700 mb-1">{q.label}</label>
@@ -2201,10 +2572,15 @@
                     {questions.map(q => {
                       const val = candidate.answers?.[q.id];
                       if ((!val && val !== 0) || q.type === 'photo') return null;
+                      let displayVal = q.type === 'address' || typeof val === 'object' ? formatAddressDisplay(val) : val;
+                      if (q.type === 'date' || (typeof displayVal === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(displayVal.trim()))) {
+                        displayVal = formatDateWithAge(displayVal, q.label);
+                      }
+                      if (!displayVal) return null;
                       return (
                         <div key={q.id} className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
                           <span className="font-semibold text-xs text-zinc-600 block">{q.label}</span>
-                          <span className="text-zinc-950 block mt-0.5">{val}</span>
+                          <span className="text-zinc-950 block mt-0.5">{displayVal}</span>
                         </div>
                       );
                     })}
@@ -2527,10 +2903,10 @@
     // --- VISÃO DO ADMINISTRADOR / ORGANIZADOR ---
     function AdminView({
       isAdminRole, isOrganizerRole, adminTab, setAdminTab, activeClass, classes, setActiveClassId, saveClass, removeClass,
-      questions, saveQuestion, removeQuestion, lessons, saveLesson, removeLesson, interviewQuestions, saveInterviewQuestion,
-      removeInterviewQuestion, candidates, saveCandidate, removeCandidate, users, interviewers, saveUser, 
+      questions, saveQuestion, reorderQuestions, removeQuestion, lessons, saveLesson, removeLesson, interviewQuestions, saveInterviewQuestion,
+      reorderInterviewQuestions, removeInterviewQuestion, candidates, saveCandidate, removeCandidate, users, interviewers, saveUser, 
       removeUser, showToast, getSelfRegUrl, copySelfRegLink, onOpenPublicSelfReg, onOpenLightbox,
-      currentCalendarDate, setCurrentCalendarDate
+      currentCalendarDate, setCurrentCalendarDate, formConfig, saveFormConfig
     }) {
       const [coupleFilter, setCoupleFilter] = useState('todos');
       const [interviewerFilter, setInterviewerFilter] = useState('todos');
@@ -3165,7 +3541,7 @@
                                     <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">{name.slice(0, 2).toUpperCase()}</div>
                                   )}
                                   <span 
-                                    onClick={() => setSelectedCandidateDetail(cand)}
+                                    onClick={() => setDetailModalCand(cand)}
                                     className="font-semibold text-zinc-950 cursor-pointer hover:underline"
                                     title="Clique para ver a ficha completa e a entrevista"
                                   >
@@ -3494,11 +3870,20 @@
 
           {adminTab === 'formulario' && (
             <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-6">
-              <div className="flex items-center gap-2 border-b border-zinc-200 pb-4">
+              <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 pb-4">
+                <button
+                  onClick={() => setFormsSubTab('descricao')}
+                  className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                    formsSubTab === 'descricao' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-50'
+                  }`}
+                >
+                  <Icon name="align-left" className="w-4 h-4" />
+                  <span>Cabeçalho e Descrição do Formulário</span>
+                </button>
                 <button
                   onClick={() => setFormsSubTab('inscricao')}
                   className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                    formsSubTab === 'inscricao' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 border border-zinc-200'
+                    formsSubTab === 'inscricao' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-50'
                   }`}
                 >
                   Perguntas da Inscrição ({questions.length})
@@ -3506,17 +3891,25 @@
                 <button
                   onClick={() => setFormsSubTab('entrevista')}
                   className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                    formsSubTab === 'entrevista' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 border border-zinc-200'
+                    formsSubTab === 'entrevista' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-50'
                   }`}
                 >
                   Perguntas da Entrevista ({interviewQuestions.length})
                 </button>
               </div>
 
-              {formsSubTab === 'inscricao' ? (
+              {formsSubTab === 'descricao' ? (
+                <FormDescriptionManager
+                  activeClass={activeClass}
+                  formConfig={formConfig}
+                  saveFormConfig={saveFormConfig}
+                  showToast={showToast}
+                />
+              ) : formsSubTab === 'inscricao' ? (
                 <RegistrationQuestionsManager 
                   questions={questions} 
                   saveQuestion={saveQuestion} 
+                  reorderQuestions={reorderQuestions}
                   removeQuestion={removeQuestion} 
                   showToast={showToast} 
                 />
@@ -3524,6 +3917,7 @@
                 <InterviewQuestionsManager 
                   interviewQuestions={interviewQuestions} 
                   saveInterviewQuestion={saveInterviewQuestion} 
+                  reorderInterviewQuestions={reorderInterviewQuestions}
                   removeInterviewQuestion={removeInterviewQuestion} 
                   showToast={showToast} 
                 />
@@ -3701,6 +4095,7 @@
       const [date, setDate] = useState('2026-11-13');
       const [time, setTime] = useState('09:00');
       const [notes, setNotes] = useState('');
+      const [scheduleCoupleTogether, setScheduleCoupleTogether] = useState(false);
       const [agendaSubTab, setAgendaSubTab] = useState('agendadas');
       const [editingCandidate, setEditingCandidate] = useState(null);
       const [filterInterviewerId, setFilterInterviewerId] = useState('todos');
@@ -3710,11 +4105,15 @@
         return candidates.find(c => c.id === (editingCandidate ? editingCandidate.id : candidateId));
       }, [candidates, candidateId, editingCandidate]);
 
-      // Verificar se o candidato selecionado é casaleiro e tem cônjuge não agendado
+      // Verificar se o candidato selecionado tem cônjuge vinculado
       const spouseOfSelected = useMemo(() => {
         if (!selectedCandidateObj || !selectedCandidateObj.spouseId) return null;
         return candidates.find(c => c.id === selectedCandidateObj.spouseId) || null;
       }, [selectedCandidateObj, candidates]);
+
+      useEffect(() => {
+        setScheduleCoupleTogether(false);
+      }, [candidateId, editingCandidate]);
 
       // Datas disponíveis de todos os entrevistadores ou do selecionado
       const availableDatesForSelection = useMemo(() => {
@@ -3819,15 +4218,19 @@
           }
         }
 
-        // Filtra os horários já ocupados por outros candidatos agendados com este mesmo entrevistador nesta data
+        // Filtra os horários já ocupados por outros candidatos agendados com este mesmo entrevistador nesta data (exceto o próprio ou o cônjuge se agendar juntos)
         const bookedTimes = new Set(
           candidates
-            .filter(c => c.interviewerId === activeIntId && c.schedule?.date === targetDate && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou' && (!editingCandidate || c.id !== editingCandidate.id))
+            .filter(c => {
+              if (editingCandidate && c.id === editingCandidate.id) return false;
+              if (scheduleCoupleTogether && spouseOfSelected && c.id === spouseOfSelected.id) return false;
+              return c.interviewerId === activeIntId && c.schedule?.date === targetDate && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou';
+            })
             .map(c => c.schedule?.time)
         );
 
         return slots.filter(slot => !bookedTimes.has(slot));
-      }, [interviewerId, editingCandidate, interviewers, date, candidates]);
+      }, [interviewerId, editingCandidate, interviewers, date, candidates, scheduleCoupleTogether, spouseOfSelected]);
 
       const isDateAvailableForInterviewer = useMemo(() => {
         const activeIntId = editingCandidate ? editingCandidate.interviewerId : interviewerId;
@@ -3874,11 +4277,17 @@
           return;
         }
 
+        const targetCandId = editingCandidate ? editingCandidate.id : candidateId;
+        const cand = candidates.find(c => c.id === targetCandId);
+        if (!cand) return;
+
+        const spouse = cand.spouseId ? candidates.find(c => c.id === cand.spouseId) : null;
         const activeIntId = interviewerId || (editingCandidate ? editingCandidate.interviewerId : '');
-        // Validação de choque de horário para o mesmo entrevistador, data e hora
+
+        // Validação de choque de horário para o mesmo entrevistador, data e hora (permite o cônjuge quando marcado para agendar juntos)
         const conflict = candidates.some(c => {
-          const isSameCand = editingCandidate && c.id === editingCandidate.id;
-          if (isSameCand) return false;
+          if (c.id === cand.id) return false;
+          if (scheduleCoupleTogether && spouse && c.id === spouse.id) return false;
           return c.interviewerId === activeIntId && c.schedule?.date === date && c.schedule?.time === time && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou';
         });
 
@@ -3887,21 +4296,41 @@
           return;
         }
 
-        const targetCandId = editingCandidate ? editingCandidate.id : candidateId;
-        const cand = candidates.find(c => c.id === targetCandId);
-        if (!cand) return;
-
         const updated = {
           ...cand,
           interviewerId: activeIntId || cand.interviewerId,
-          schedule: { date, time, location: '', status: 'Agendado', notes }
+          schedule: {
+            date,
+            time,
+            location: '',
+            status: 'Agendado',
+            notes: scheduleCoupleTogether && spouse ? 'Casal agendado junto no mesmo dia e horário' : notes
+          }
         };
 
         await saveCandidate(updated);
-        showToast(editingCandidate ? 'Agendamento atualizado com sucesso!' : 'Entrevista agendada com sucesso!');
+
+        if (scheduleCoupleTogether && spouse) {
+          const spouseUpdated = {
+            ...spouse,
+            interviewerId: activeIntId || spouse.interviewerId,
+            schedule: {
+              date,
+              time,
+              location: '',
+              status: 'Agendado',
+              notes: 'Casal agendado junto no mesmo dia e horário'
+            }
+          };
+          await saveCandidate(spouseUpdated);
+          showToast(`Casal (${getCandidateName(cand).split(' ')[0]} e ${getCandidateName(spouse).split(' ')[0]}) agendado junto exatamente no mesmo dia e horário!`);
+        } else {
+          showToast(editingCandidate ? 'Agendamento atualizado com sucesso!' : 'Entrevista agendada com sucesso!');
+        }
 
         setCandidateId('');
         setEditingCandidate(null);
+        setScheduleCoupleTogether(false);
         setNotes('');
       };
 
@@ -4092,33 +4521,6 @@
                         </option>
                       ))}
                     </select>
-
-                    {/* Botão opcional para agendar o cônjuge no mesmo dia e horário */}
-                    {spouseOfSelected && (!spouseOfSelected.schedule?.date || spouseOfSelected.schedule?.status === 'Reagendar') && (
-                      <div className="mt-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (!date || !time || !interviewerId) {
-                              showToast('Selecione primeiro a data, o entrevistador e o horário para o candidato principal.', 'error');
-                              return;
-                            }
-                            // Verifica se há horário livre subsequente ou se pode agendar no mesmo horário (ou logo após/mesmo slot conforme desejo do usuário)
-                            const spouseUpdated = {
-                              ...spouseOfSelected,
-                              interviewerId,
-                              schedule: { date, time, location: '', status: 'Agendado', notes: 'Agendado junto com o cônjuge no mesmo dia/horário' }
-                            };
-                            await saveCandidate(spouseUpdated);
-                            showToast(`Cônjuge ${getCandidateName(spouseOfSelected)} agendado com sucesso para o mesmo dia e horário!`);
-                          }}
-                          className="w-full py-1.5 px-3 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Icon name="heart" className="w-3.5 h-3.5 text-rose-600" />
-                          <span>Agendar Cônjuge ({getCandidateName(spouseOfSelected).split(' ')[0]}) no mesmo dia/horário</span>
-                        </button>
-                      </div>
-                    )}
                   </div>
 
                   <div>
@@ -4173,6 +4575,28 @@
                   </div>
                 </div>
 
+                {spouseOfSelected && (
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-start sm:items-center justify-between gap-3">
+                    <label className="flex items-start sm:items-center gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={scheduleCoupleTogether}
+                        onChange={(e) => setScheduleCoupleTogether(e.target.checked)}
+                        className="mt-0.5 sm:mt-0 w-4 h-4 rounded border-rose-300 text-rose-600 focus:ring-rose-600 cursor-pointer"
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-rose-950 flex items-center gap-1.5">
+                          <Icon name="heart" className="w-3.5 h-3.5 text-rose-600" />
+                          <span>Agendar casal juntos exatamente no mesmo dia e horário</span>
+                        </span>
+                        <span className="text-[11px] text-rose-800 block mt-0.5">
+                          Ao confirmar o agendamento, <strong>{getCandidateName(spouseOfSelected)}</strong> também será agendado(a) com o mesmo entrevistador, na mesma data e no mesmo horário ({time || 'selecionado'}).
+                        </span>
+                      </div>
+                    </label>
+                  </div>
+                )}
+
                 <div>
                   <button
                     type="submit"
@@ -4180,7 +4604,7 @@
                     className="w-full py-2.5 px-4 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                   >
                     <Icon name="calendar-plus" className="w-4 h-4" />
-                    <span>Confirmar Agendamento</span>
+                    <span>{scheduleCoupleTogether && spouseOfSelected ? 'Confirmar Agendamento do Casal Juntos' : 'Confirmar Agendamento'}</span>
                   </button>
                 </div>
               </form>
@@ -4217,15 +4641,15 @@
               <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
                 <h3 className="font-bold text-base text-zinc-950">Entrevistas Agendadas ({scheduledCandidates.length})</h3>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
+                  <table className="w-full text-center border-collapse text-sm">
                     <thead>
                       <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                        <th className="p-3.5">Candidato</th>
-                        <th className="p-3.5">WhatsApp</th>
-                        <th className="p-3.5">Data e Hora</th>
-                        <th className="p-3.5">Entrevistador</th>
-                        <th className="p-3.5">Status</th>
-                        <th className="p-3.5 text-right">Ações</th>
+                        <th className="p-3.5 text-center">Candidato</th>
+                        <th className="p-3.5 text-center">WhatsApp</th>
+                        <th className="p-3.5 text-center">Data e Hora</th>
+                        <th className="p-3.5 text-center">Entrevistador</th>
+                        <th className="p-3.5 text-center">Status</th>
+                        <th className="p-3.5 text-center">Ações</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200">
@@ -4234,52 +4658,145 @@
                           <td colSpan={6} className="p-8 text-center text-zinc-500 text-xs">Nenhuma entrevista agendada encontrada para o filtro selecionado.</td>
                         </tr>
                       ) : (
-                        scheduledCandidates.map(c => {
-                          const name = getCandidateName(c);
-                          const phone = getCandidatePhone(c);
-                          const intName = interviewers.find(i => i.id === c.interviewerId)?.name || 'Não atribuído';
+                        (() => {
+                          const renderedIds = new Set();
+                          return scheduledCandidates.map(c => {
+                            if (renderedIds.has(c.id)) return null;
 
-                          return (
-                            <tr key={c.id} className="hover:bg-zinc-50/80">
-                              <td className="p-3.5 font-semibold text-zinc-950">{name}</td>
-                              <td className="p-3.5">
-                                <WhatsAppButton phone={phone} candidateName={name} compact />
-                              </td>
-                              <td className="p-3.5 text-xs font-semibold text-zinc-800">
-                                {c.schedule.date.split('-').reverse().join('/')} às {c.schedule.time}
-                              </td>
-                              <td className="p-3.5 text-xs text-zinc-700 font-semibold">{intName}</td>
-                              <td className="p-3.5">
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                                  {c.schedule.status || 'Agendado'}
-                                </span>
-                              </td>
-                              <td className="p-3.5 text-right space-x-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingCandidate(c);
-                                    setInterviewerId(c.interviewerId || '');
-                                    setDate(c.schedule?.date || '2026-11-13');
-                                    setTime(c.schedule?.time || '09:00');
-                                    setNotes(c.schedule?.notes || '');
-                                  }}
-                                  className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer"
-                                >
-                                  Alterar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteSchedule(c)}
-                                  className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold rounded-lg transition cursor-pointer"
-                                  title="Excluir agendamento"
-                                >
-                                  Excluir
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })
+                            const name = getCandidateName(c);
+                            const phone = getCandidatePhone(c);
+                            const intName = interviewers.find(i => i.id === c.interviewerId)?.name || 'Não atribuído';
+                            const spouse = c.spouseId ? scheduledCandidates.find(s => s.id === c.spouseId) : null;
+                            const isTogetherSameSlot = spouse &&
+                              spouse.schedule?.date === c.schedule?.date &&
+                              spouse.schedule?.time === c.schedule?.time &&
+                              spouse.interviewerId === c.interviewerId;
+
+                            if (isTogetherSameSlot && spouse) {
+                              renderedIds.add(c.id);
+                              renderedIds.add(spouse.id);
+                              const spouseName = getCandidateName(spouse);
+                              const spousePhone = getCandidatePhone(spouse);
+
+                              return (
+                                <tr key={`${c.id}-${spouse.id}`} className="bg-rose-50/25 hover:bg-rose-50/50 transition">
+                                  <td className="p-4 align-middle text-center">
+                                    <div className="inline-flex flex-col items-center space-y-2">
+                                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-100 text-rose-700 whitespace-nowrap">
+                                        <Icon name="heart" className="w-3 h-3 text-rose-600" />
+                                        <span>Casal Junto</span>
+                                      </span>
+                                      <div className="space-y-1.5">
+                                        <div className="h-7 flex items-center justify-center font-bold text-zinc-950 text-sm whitespace-nowrap">{name}</div>
+                                        <div className="h-7 flex items-center justify-center font-bold text-zinc-950 text-sm whitespace-nowrap">{spouseName}</div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="p-4 align-middle text-center">
+                                    <div className="space-y-1.5 pt-6 flex flex-col items-center">
+                                      <div className="h-7 flex items-center justify-center">
+                                        <WhatsAppButton phone={phone} candidateName={name} compact />
+                                      </div>
+                                      <div className="h-7 flex items-center justify-center">
+                                        <WhatsAppButton phone={spousePhone} candidateName={spouseName} compact />
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="p-4 align-middle text-center">
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-800 bg-white border border-zinc-200 px-3 py-1.5 rounded-lg whitespace-nowrap shadow-2xs">
+                                      <Icon name="calendar-check" className="w-3.5 h-3.5 text-emerald-600" />
+                                      <span>{c.schedule.date.split('-').reverse().join('/')} às {c.schedule.time}</span>
+                                    </span>
+                                  </td>
+                                  <td className="p-4 align-middle text-center text-xs font-semibold text-zinc-700 whitespace-nowrap">
+                                    {intName}
+                                  </td>
+                                  <td className="p-4 align-middle text-center">
+                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 whitespace-nowrap">
+                                      {c.schedule.status || 'Agendado'}
+                                    </span>
+                                  </td>
+                                  <td className="p-4 align-middle text-center">
+                                    <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingCandidate(c);
+                                          setInterviewerId(c.interviewerId || '');
+                                          setDate(c.schedule?.date || '2026-11-13');
+                                          setTime(c.schedule?.time || '09:00');
+                                          setNotes(c.schedule?.notes || '');
+                                        }}
+                                        className="px-3 py-1.5 bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer"
+                                      >
+                                        Alterar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          await handleDeleteSchedule(c);
+                                          await handleDeleteSchedule(spouse);
+                                        }}
+                                        className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold rounded-lg transition cursor-pointer"
+                                        title="Excluir agendamento do casal"
+                                      >
+                                        Excluir
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            }
+
+                            renderedIds.add(c.id);
+                            return (
+                              <tr key={c.id} className="hover:bg-zinc-50/80">
+                                <td className="p-3.5 text-center font-semibold text-zinc-950">
+                                  <span>{name}</span>
+                                </td>
+                                <td className="p-3.5 text-center">
+                                  <div className="flex justify-center">
+                                    <WhatsAppButton phone={phone} candidateName={name} compact />
+                                  </div>
+                                </td>
+                                <td className="p-3.5 text-center text-xs font-semibold text-zinc-800">
+                                  {c.schedule.date.split('-').reverse().join('/')} às {c.schedule.time}
+                                </td>
+                                <td className="p-3.5 text-center text-xs text-zinc-700 font-semibold">{intName}</td>
+                                <td className="p-3.5 text-center">
+                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                                    {c.schedule.status || 'Agendado'}
+                                  </span>
+                                </td>
+                                <td className="p-3.5 text-center">
+                                  <div className="flex items-center justify-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingCandidate(c);
+                                        setInterviewerId(c.interviewerId || '');
+                                        setDate(c.schedule?.date || '2026-11-13');
+                                        setTime(c.schedule?.time || '09:00');
+                                        setNotes(c.schedule?.notes || '');
+                                      }}
+                                      className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer"
+                                    >
+                                      Alterar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteSchedule(c)}
+                                      className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold rounded-lg transition cursor-pointer"
+                                      title="Excluir agendamento"
+                                    >
+                                      Excluir
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          });
+                        })()
                       )}
                     </tbody>
                   </table>
@@ -4375,12 +4892,12 @@
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
+                <table className="w-full text-center border-collapse text-sm">
                   <thead>
                     <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                      <th className="p-3.5">Candidato</th>
-                      <th className="p-3.5">WhatsApp</th>
-                      <th className="p-3.5">Entrevistador Atribuído</th>
+                      <th className="p-3.5 text-center">Candidato</th>
+                      <th className="p-3.5 text-center">WhatsApp</th>
+                      <th className="p-3.5 text-center">Entrevistador Atribuído</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200">
@@ -4396,16 +4913,18 @@
 
                         return (
                           <tr key={c.id} className="hover:bg-zinc-50/80">
-                            <td className="p-3.5 font-semibold text-zinc-950">{name}</td>
-                            <td className="p-3.5">
-                              <WhatsAppButton 
-                                phone={phone} 
-                                candidateName={name} 
-                                customMessage={`Olá ${name}, paz do Senhor! Entramos em contato para agendar sua entrevista de membresia na IBF.`}
-                                compact 
-                              />
+                            <td className="p-3.5 text-center font-semibold text-zinc-950">{name}</td>
+                            <td className="p-3.5 text-center">
+                              <div className="flex justify-center">
+                                <WhatsAppButton 
+                                  phone={phone} 
+                                  candidateName={name} 
+                                  customMessage={`Olá ${name}, paz do Senhor! Entramos em contato para agendar sua entrevista de membresia na IBF.`}
+                                  compact 
+                                />
+                              </div>
                             </td>
-                            <td className="p-3.5 text-xs text-zinc-700 font-semibold">{intName}</td>
+                            <td className="p-3.5 text-center text-xs text-zinc-700 font-semibold">{intName}</td>
                           </tr>
                         );
                       })
@@ -4426,14 +4945,14 @@
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
+                <table className="w-full text-center border-collapse text-sm">
                   <thead>
                     <tr className="bg-red-50 border-b border-red-200 text-[11px] font-bold uppercase tracking-wider text-red-800">
-                      <th className="p-3.5">Candidato</th>
-                      <th className="p-3.5">WhatsApp</th>
-                      <th className="p-3.5">Motivo / Observação</th>
-                      <th className="p-3.5">Entrevistador Anterior</th>
-                      <th className="p-3.5">Status</th>
+                      <th className="p-3.5 text-center">Candidato</th>
+                      <th className="p-3.5 text-center">WhatsApp</th>
+                      <th className="p-3.5 text-center">Motivo / Observação</th>
+                      <th className="p-3.5 text-center">Entrevistador Anterior</th>
+                      <th className="p-3.5 text-center">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200">
@@ -4449,18 +4968,20 @@
 
                         return (
                           <tr key={c.id} className="hover:bg-zinc-50/80">
-                            <td className="p-3.5 font-semibold text-zinc-950">{name}</td>
-                            <td className="p-3.5">
-                              <WhatsAppButton 
-                                phone={phone} 
-                                candidateName={name} 
-                                customMessage={`Olá ${name}, paz do Senhor! Entramos em contato para remarcar sua entrevista de membresia na IBF.`}
-                                compact 
-                              />
+                            <td className="p-3.5 text-center font-semibold text-zinc-950">{name}</td>
+                            <td className="p-3.5 text-center">
+                              <div className="flex justify-center">
+                                <WhatsAppButton 
+                                  phone={phone} 
+                                  candidateName={name} 
+                                  customMessage={`Olá ${name}, paz do Senhor! Entramos em contato para remarcar sua entrevista de membresia na IBF.`}
+                                  compact 
+                                />
+                              </div>
                             </td>
-                            <td className="p-3.5 text-xs text-red-700 font-medium">{c.schedule?.notes || 'Solicitou reagendamento / Não compareceu'}</td>
-                            <td className="p-3.5 text-xs text-zinc-700 font-semibold">{intName}</td>
-                            <td className="p-3.5">
+                            <td className="p-3.5 text-center text-xs text-red-700 font-medium">{c.schedule?.notes || 'Solicitou reagendamento / Não compareceu'}</td>
+                            <td className="p-3.5 text-center text-xs text-zinc-700 font-semibold">{intName}</td>
+                            <td className="p-3.5 text-center">
                               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800">
                                 {c.schedule?.status || 'Reagendar'}
                               </span>
@@ -5122,13 +5643,14 @@
                                   ) : (
                                     <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">{name.slice(0, 2).toUpperCase()}</div>
                                   )}
-                                  <span 
-                                    onClick={() => setSelectedCandidateDetail(cand)}
-                                    className="font-semibold text-zinc-950 cursor-pointer hover:underline"
-                                    title="Clique para ver a ficha completa e a entrevista"
+                                  <button 
+                                    type="button"
+                                    onClick={() => setDetailModalCand(cand)}
+                                    className="font-semibold text-zinc-950 cursor-pointer hover:underline text-left"
+                                    title="Clique para ver a ficha completa de inscrição"
                                   >
                                     {name}
-                                  </span>
+                                  </button>
                                 </div>
                               </td>
                               <td className="p-3.5">
@@ -5374,6 +5896,7 @@
               onOpenLightbox={onOpenLightbox}
               saveCandidate={saveCandidate}
               showToast={showToast}
+              interviewQuestions={interviewQuestions}
             />
           )}
 
@@ -5936,7 +6459,8 @@
           const regDetails = Object.entries(c.answers || {}).map(([qId, val]) => {
             const qObj = questions.find(q => q.id === qId);
             if (qObj?.type === 'photo' || String(val).startsWith('data:image')) return null;
-            return `${qObj ? qObj.label : qId}: ${val}`;
+            const displayStr = (qObj?.type === 'address' || typeof val === 'object') ? formatAddressDisplay(val) : val;
+            return `${qObj ? qObj.label : qId}: ${displayStr}`;
           }).filter(Boolean).join(' | ');
 
           try {
@@ -6163,168 +6687,262 @@ Observações: ${notesText || 'Nenhuma'}`;
                   title="Gerar resumos com GPT"
                 >
                   <Icon name="sparkles" className="w-4 h-4" />
-                  <span>{isGeneratingSummaries ? 'Gerando com GPT...' : 'Gerar Resumos com GPT'}</span>
+                  <span>{isGeneratingSummaries ? 'Gerando Resumos...' : 'Gerar Resumos (GPT)'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleDownloadPdf}
-                  className="px-5 py-3 text-xs font-bold rounded-xl transition flex items-center gap-2.5 shadow-sm bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer"
-                  title="Baixar relatório em PDF"
+                  className="px-4 py-3 text-xs font-bold rounded-xl transition flex items-center gap-2 shadow-sm bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer"
                 >
-                  <Icon name="file-text" className="w-4 h-4" />
-                  <span>Baixar Relatório em PDF</span>
+                  <Icon name="printer" className="w-4 h-4" />
+                  <span>Baixar PDF</span>
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-              {[
-                { id: 'geral', label: 'Geral (Todas as Concluídas)', icon: 'users' },
-                { id: 'aprovados', label: 'Somente Aprovados', icon: 'check-circle-2' },
-                { id: 'reprovados', label: 'Somente Reprovados', icon: 'x-circle' },
-                { id: 'aprovados_enumerada', label: 'Lista de Aprovados Enumerada', icon: 'list-ordered' }
-              ].map(sub => (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => setReportType(sub.id)}
-                  className={`p-3.5 rounded-xl text-xs font-bold flex items-center gap-2.5 transition cursor-pointer border ${
-                    reportType === sub.id 
-                      ? 'bg-zinc-900 text-white border-zinc-900 shadow-sm' 
-                      : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
-                  }`}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-600 mb-1">Tipo de Relatório</label>
+                <select
+                  value={reportType}
+                  onChange={(e) => setReportType(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 cursor-pointer"
                 >
-                  <Icon name={sub.icon} className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{sub.label}</span>
-                </button>
-              ))}
+                  <option value="geral">Relatório Geral de Entrevistas Concluídas</option>
+                  <option value="aprovados">Somente Aprovados (Detalhado)</option>
+                  <option value="aprovados_enumerada">Lista de Aprovados Enumerada (Simples)</option>
+                  <option value="reprovados">Somente Reprovados</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-600 mb-1">Filtrar por Entrevistador</label>
+                <select
+                  value={filterInt}
+                  onChange={(e) => setFilterInt(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 cursor-pointer"
+                >
+                  <option value="todos">Todos os Entrevistadores</option>
+                  {interviewers.map(int => (
+                    <option key={int.id} value={int.id}>{int.name}</option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            <div className="pt-2">
-              <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Filtrar por Entrevistador Responsável</label>
-              <select
-                value={filterInt}
-                onChange={(e) => setFilterInt(e.target.value)}
-                className="w-full sm:w-72 px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-zinc-900"
-              >
-                <option value="todos">Todos os Entrevistadores</option>
-                {interviewers.map(i => (
-                  <option key={i.id} value={i.id}>{i.name}</option>
-                ))}
-              </select>
+            <div className="overflow-x-auto pt-2">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                    <th className="p-3.5">Candidato</th>
+                    <th className="p-3.5">Entrevistador</th>
+                    {reportType !== 'aprovados_enumerada' && <th className="p-3.5">Resumo da Entrevista</th>}
+                    <th className="p-3.5">Status / Parecer</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200">
+                  {filteredList.length === 0 ? (
+                    <tr>
+                      <td colSpan={reportType === 'aprovados_enumerada' ? 3 : 4} className="p-8 text-center text-zinc-500 text-xs">
+                        Nenhum registro encontrado para o filtro selecionado.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredList.map((c, idx) => {
+                      const name = getCandidateFullName(c);
+                      const intName = interviewers.find(i => i.id === c.interviewerId)?.name || 'Não atribuído';
+                      const evalText = c.evaluation || 'Concluída';
+
+                      return (
+                        <tr key={c.id} className="hover:bg-zinc-50/80">
+                          <td className="p-3.5 font-semibold text-zinc-950">
+                            {idx + 1}. {name}
+                          </td>
+                          <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
+                          {reportType !== 'aprovados_enumerada' && (
+                            <td className="p-3.5 text-xs text-zinc-600 max-w-md">
+                              {candidateAiSummaries[c.id] || c.notes || 'Entrevista concluída sem observações adicionais.'}
+                            </td>
+                          )}
+                          <td className="p-3.5">
+                            <span className={getEvaluationBadgeClass(evalText)}>{evalText}</span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
+        </div>
+      );
+    }
 
-          {reportType === 'aprovados_enumerada' ? (
-            <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
-                <div>
-                  <h3 className="font-bold text-base text-zinc-950">Lista de Aprovados Enumerada</h3>
-                  <p className="text-xs text-zinc-500">Exibindo estritamente apenas o número sequencial e o nome completo do candidato.</p>
-                </div>
-                <span className="text-xs font-bold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">{filteredList.length} aprovados</span>
+    // --- GERENCIAMENTO DE DESCRIÇÃO E CABEÇALHO DO FORMULÁRIO ---
+    function FormDescriptionManager({ activeClass, formConfig, saveFormConfig, showToast }) {
+      const [customTitle, setCustomTitle] = useState(formConfig?.customTitle || '');
+      const [subtitle, setSubtitle] = useState(formConfig?.subtitle ?? 'Preencha atentamente os dados abaixo para o processo de membresia.');
+      const [description, setDescription] = useState(formConfig?.description || '');
+      const [accentColor, setAccentColor] = useState(formConfig?.accentColor || '#059669');
+
+      useEffect(() => {
+        setCustomTitle(formConfig?.customTitle || '');
+        setSubtitle(formConfig?.subtitle ?? 'Preencha atentamente os dados abaixo para o processo de membresia.');
+        setDescription(formConfig?.description || '');
+        setAccentColor(formConfig?.accentColor || '#059669');
+      }, [formConfig]);
+
+      const handleSave = async (e) => {
+        e.preventDefault();
+        await saveFormConfig({
+          customTitle: customTitle.trim(),
+          subtitle: subtitle.trim(),
+          description: description,
+          accentColor
+        });
+        showToast('Descrição e cabeçalho do formulário salvos com sucesso!');
+      };
+
+      const handleReset = async () => {
+        const defaultCfg = {
+          customTitle: '',
+          subtitle: 'Preencha atentamente os dados abaixo para o processo de membresia.',
+          description: '',
+          accentColor: '#059669'
+        };
+        setCustomTitle(defaultCfg.customTitle);
+        setSubtitle(defaultCfg.subtitle);
+        setDescription(defaultCfg.description);
+        setAccentColor(defaultCfg.accentColor);
+        await saveFormConfig(defaultCfg);
+        showToast('Cabeçalho e descrição restaurados para o padrão!');
+      };
+
+      return (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 bg-zinc-50 border border-zinc-200 rounded-2xl p-6 space-y-4">
+            <div>
+              <h3 className="font-bold text-sm uppercase text-zinc-900">Configurar Cabeçalho e Descrição</h3>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Personalize o título, subtítulo e adicione uma descrição ou instruções no topo do formulário de inscrição.
+              </p>
+            </div>
+
+            <form onSubmit={handleSave} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Título do Formulário (Opcional — deixe vazio para usar o nome da turma)
+                </label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder={activeClass?.name || 'Ex: Inscrição Novos Membros'}
+                  className="w-full px-3.5 py-2.5 bg-white border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                />
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                      <th className="p-4 w-16 text-center">Nº</th>
-                      <th className="p-4">Nome Completo do Candidato Aprovado</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-200">
-                    {filteredList.length === 0 ? (
-                      <tr>
-                        <td colSpan={2} className="p-8 text-center text-zinc-500 text-xs">Nenhum candidato aprovado encontrado.</td>
-                      </tr>
-                    ) : (
-                      filteredList.map((c, index) => {
-                        const name = getCandidateFullName(c);
-                        return (
-                          <tr key={c.id} className="hover:bg-zinc-50/80">
-                            <td className="p-4 text-center font-bold text-zinc-500 text-xs">
-                              {index + 1}.
-                            </td>
-                            <td className="p-4 font-semibold text-zinc-950">
-                              {name}
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Subtítulo do Formulário</label>
+                <input
+                  type="text"
+                  value={subtitle}
+                  onChange={(e) => setSubtitle(e.target.value)}
+                  placeholder="Preencha atentamente os dados abaixo para o processo de membresia."
+                  className="w-full px-3.5 py-2.5 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Descrição / Orientações Gerais do Formulário
+                </label>
+                <textarea
+                  rows={5}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Adicione aqui informações importantes sobre o curso, datas das aulas, requisitos para membresia ou boas-vindas..."
+                  className="w-full px-3.5 py-2.5 bg-white border border-zinc-300 rounded-xl text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900 leading-relaxed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Cor da Barra Superior</label>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="color"
+                    value={accentColor}
+                    onChange={(e) => setAccentColor(e.target.value)}
+                    className="w-10 h-10 rounded-lg border border-zinc-300 cursor-pointer bg-white p-0.5"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {['#059669', '#18181b', '#0284c7', '#7c3aed', '#e11d48', '#d97706'].map(color => (
+                      <button
+                        key={color}
+                        type="button"
+                        onClick={() => setAccentColor(color)}
+                        className={`w-6 h-6 rounded-full border-2 transition cursor-pointer ${
+                          accentColor === color ? 'border-zinc-950 scale-110' : 'border-white shadow-xs'
+                        }`}
+                        style={{ backgroundColor: color }}
+                        title={color}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="px-4 py-2.5 bg-white border border-zinc-300 hover:bg-zinc-100 text-zinc-700 text-xs font-semibold rounded-xl transition cursor-pointer"
+                >
+                  Restaurar Padrão
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 px-4 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-sm"
+                >
+                  Salvar Descrição do Formulário
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div className="lg:col-span-6 space-y-3">
+            <span className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+              Pré-visualização em Tempo Real
+            </span>
+            <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
+              <div className="h-2 w-full transition-colors" style={{ backgroundColor: accentColor }} />
+              <div className="p-6 sm:p-8 space-y-2.5">
+                <h1 className="text-2xl font-bold text-zinc-950">
+                  {customTitle.trim() || activeClass?.name || 'Nome da Turma'}
+                </h1>
+                {subtitle && (
+                  <p className="text-sm text-zinc-600">{subtitle}</p>
+                )}
+                {description.trim() !== '' ? (
+                  <div className="mt-3 p-4 rounded-xl bg-zinc-50 border border-zinc-200/80 text-xs sm:text-sm text-zinc-700 leading-relaxed whitespace-pre-line">
+                    {description}
+                  </div>
+                ) : (
+                  <div className="mt-3 p-4 rounded-xl border border-dashed border-zinc-200 text-xs text-zinc-400 italic">
+                    Nenhuma descrição adicional definida (a caixa de descrição aparecerá aqui quando preenchida).
+                  </div>
+                )}
               </div>
             </div>
-          ) : (
-            <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
-                <div>
-                  <h3 className="font-bold text-base text-zinc-950">Entrevistas Concluídas</h3>
-                  <p className="text-xs text-zinc-500">Listagem detalhada com resumos sintéticos gerados por OpenAI GPT.</p>
-                </div>
-                <span className="text-xs font-bold bg-zinc-100 text-zinc-800 px-3 py-1 rounded-full">{filteredList.length} registros</span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-center border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                      <th className="p-4 text-center align-middle">Candidato</th>
-                      <th className="p-4 text-center align-middle">Entrevistador</th>
-                      <th className="p-4 text-center align-middle">Resumo (GPT)</th>
-                      <th className="p-4 text-center align-middle">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-200">
-                    {filteredList.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="p-8 text-center text-zinc-500 text-xs">Nenhuma entrevista concluída encontrada para este filtro.</td>
-                      </tr>
-                    ) : (
-                      filteredList.map(c => {
-                        const name = getCandidateFullName(c);
-                        const status = c.evaluation || 'Concluída';
-                        const intObj = interviewers.find(i => i.id === c.interviewerId);
-                        const intName = intObj ? intObj.name : 'Não atribuído';
-                        const synthSummary = candidateAiSummaries[c.id] || 'Candidato demonstrando bom alinhamento ministerial e firmeza na fé.';
-
-                        return (
-                          <tr key={c.id} className="hover:bg-zinc-50/80">
-                            <td className="p-4 text-center align-middle font-semibold text-zinc-950">
-                              {name}
-                            </td>
-                            <td className="p-4 text-center align-middle text-xs font-semibold text-zinc-700">
-                              {intName}
-                            </td>
-                            <td className="p-4 text-center align-middle">
-                              <div className="inline-flex items-start justify-center gap-1.5 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl max-w-sm mx-auto text-left shadow-2xs">
-                                <Icon name="sparkles" className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                                <span className="font-medium italic leading-relaxed">{synthSummary}</span>
-                              </div>
-                            </td>
-                            <td className="p-4 text-center align-middle">
-                              <div className="flex justify-center">
-                                <span className={getEvaluationBadgeClass(status)}>{status}</span>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+          </div>
         </div>
       );
     }
 
     // --- GERENCIAMENTO DE PERGUNTAS DE INSCRIÇÃO ---
-    function RegistrationQuestionsManager({ questions, saveQuestion, removeQuestion, showToast }) {
+    function RegistrationQuestionsManager({ questions, saveQuestion, reorderQuestions, removeQuestion, showToast }) {
       const [newQLabel, setNewQLabel] = useState('');
       const [newQType, setNewQType] = useState('text');
       const [newQRequired, setNewQRequired] = useState(true);
@@ -6334,6 +6952,52 @@ Observações: ${notesText || 'Nenhuma'}`;
       const [derivedLabel, setDerivedLabel] = useState('');
       const [derivedType, setDerivedType] = useState('text');
       const [derivedOptions, setDerivedOptions] = useState('');
+
+      // Estados para Drag-and-Drop de reordenação
+      const [draggedIdx, setDraggedIdx] = useState(null);
+      const [dragOverIdx, setDragOverIdx] = useState(null);
+
+      // Estados exclusivos para o Popup (Modal) de Edição
+      const [editModalQuestion, setEditModalQuestion] = useState(null);
+      const [editLabel, setEditLabel] = useState('');
+      const [editType, setEditType] = useState('text');
+      const [editRequired, setEditRequired] = useState(true);
+      const [editOptions, setEditOptions] = useState('');
+      const [editEnableDerived, setEditEnableDerived] = useState(false);
+      const [editDerivedTriggerValue, setEditDerivedTriggerValue] = useState('');
+      const [editDerivedLabel, setEditDerivedLabel] = useState('');
+      const [editDerivedType, setEditDerivedType] = useState('text');
+      const [editDerivedOptions, setEditDerivedOptions] = useState('');
+
+      const handleMoveQuestion = async (fromIndex, toIndex) => {
+        if (fromIndex === null || toIndex === null || fromIndex === toIndex || toIndex < 0 || toIndex >= questions.length) return;
+        const copy = [...questions];
+        const [movedItem] = copy.splice(fromIndex, 1);
+        copy.splice(toIndex, 0, movedItem);
+        await reorderQuestions(copy);
+        showToast('Ordem das perguntas atualizada!');
+      };
+
+      const handleOpenEditModal = (q) => {
+        setEditModalQuestion(q);
+        setEditLabel(q.label || '');
+        setEditType(q.type || 'text');
+        setEditRequired(!!q.required);
+        setEditOptions(Array.isArray(q.options) ? q.options.join(', ') : '');
+        if (q.derivedQuestion) {
+          setEditEnableDerived(true);
+          setEditDerivedTriggerValue(q.derivedQuestion.triggerValue || '');
+          setEditDerivedLabel(q.derivedQuestion.label || '');
+          setEditDerivedType(q.derivedQuestion.type || 'text');
+          setEditDerivedOptions(Array.isArray(q.derivedQuestion.options) ? q.derivedQuestion.options.join(', ') : '');
+        } else {
+          setEditEnableDerived(false);
+          setEditDerivedTriggerValue('');
+          setEditDerivedLabel('');
+          setEditDerivedType('text');
+          setEditDerivedOptions('');
+        }
+      };
 
       const handleAddQuestion = async (e) => {
         e.preventDefault();
@@ -6370,7 +7034,39 @@ Observações: ${notesText || 'Nenhuma'}`;
         setDerivedTriggerValue('');
         setDerivedLabel('');
         setDerivedOptions('');
-        showToast('Pergunta de inscrição com sub-pergunta adicionada!');
+        showToast('Pergunta de inscrição adicionada!');
+      };
+
+      const handleSaveEditModal = async (e) => {
+        e.preventDefault();
+        if (!editModalQuestion || !editLabel.trim()) return;
+        const effectiveType = editModalQuestion.isCore ? editModalQuestion.type : editType;
+        const opts = effectiveType === 'select' ? editOptions.split(',').map(s => s.trim()).filter(Boolean) : [];
+
+        let derivedQuestionObj = null;
+        if (editEnableDerived && editDerivedLabel.trim()) {
+          const dOpts = editDerivedType === 'select' ? editDerivedOptions.split(',').map(s => s.trim()).filter(Boolean) : [];
+          derivedQuestionObj = {
+            id: editModalQuestion.derivedQuestion?.id || `dq-${Date.now()}`,
+            label: editDerivedLabel.trim(),
+            type: editDerivedType,
+            required: true,
+            options: dOpts,
+            triggerValue: editDerivedTriggerValue.trim()
+          };
+        }
+
+        await saveQuestion({
+          ...editModalQuestion,
+          label: editLabel.trim(),
+          type: effectiveType,
+          required: editRequired,
+          options: opts,
+          derivedQuestion: derivedQuestionObj
+        });
+
+        setEditModalQuestion(null);
+        showToast('Pergunta de inscrição atualizada com sucesso!');
       };
 
       return (
@@ -6400,6 +7096,8 @@ Observações: ${notesText || 'Nenhuma'}`;
                   <option value="text">Texto Curto</option>
                   <option value="textarea">Texto Longo</option>
                   <option value="phone">Telefone / WhatsApp</option>
+                  <option value="address">Endereço (com busca automática por CEP)</option>
+                  <option value="date">Data</option>
                   <option value="select">Seleção (Múltipla Escolha)</option>
                   <option value="photo">Foto (Upload / Câmera)</option>
                 </select>
@@ -6507,45 +7205,309 @@ Observações: ${notesText || 'Nenhuma'}`;
           </div>
 
           <div className="lg:col-span-7 bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
-            <h3 className="font-bold text-sm uppercase text-zinc-900">Perguntas Cadastradas ({questions.length})</h3>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+              <h3 className="font-bold text-sm uppercase text-zinc-900">Perguntas Cadastradas ({questions.length})</h3>
+              <span className="text-[11px] text-zinc-500 flex items-center gap-1">
+                <Icon name="grip-vertical" className="w-3.5 h-3.5 text-zinc-400" />
+                <span>Arraste os cards para mudar a ordem</span>
+              </span>
+            </div>
             <div className="space-y-3">
-              {questions.map((q, idx) => (
-                <div key={q.id} className="p-4 rounded-xl border border-zinc-200 flex items-center justify-between gap-3 bg-zinc-50">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-zinc-400">#{idx + 1}</span>
-                      <span className="font-bold text-sm text-zinc-950">{q.label}</span>
-                      <span className="text-[10px] font-bold bg-zinc-200 text-zinc-800 px-2 py-0.5 rounded-full">{q.type}</span>
+              {questions.map((q, idx) => {
+                const isDragging = draggedIdx === idx;
+                const isDragOver = dragOverIdx === idx && draggedIdx !== idx;
+
+                return (
+                  <div
+                    key={q.id}
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggedIdx(idx);
+                      e.dataTransfer.effectAllowed = 'move';
+                      try {
+                        e.dataTransfer.setData('text/plain', String(idx));
+                      } catch (err) {}
+                    }}
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      if (draggedIdx !== null && draggedIdx !== idx) {
+                        setDragOverIdx(idx);
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverIdx !== idx) {
+                        setDragOverIdx(idx);
+                      }
+                    }}
+                    onDrop={async (e) => {
+                      e.preventDefault();
+                      const rawIdx = e.dataTransfer.getData('text/plain');
+                      const from = draggedIdx !== null ? draggedIdx : (rawIdx !== '' ? Number(rawIdx) : null);
+                      setDraggedIdx(null);
+                      setDragOverIdx(null);
+                      if (from !== null && !isNaN(from) && from !== idx) {
+                        await handleMoveQuestion(from, idx);
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setDraggedIdx(null);
+                      setDragOverIdx(null);
+                    }}
+                    className={`p-4 rounded-xl border flex items-center justify-between gap-3 transition select-none cursor-grab active:cursor-grabbing ${
+                      isDragging
+                        ? 'opacity-45 bg-zinc-100 border-dashed border-zinc-400 scale-[0.99]'
+                        : isDragOver
+                          ? 'bg-emerald-50/70 border-2 border-emerald-500 shadow-sm'
+                          : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div
+                        className="mt-0.5 p-1 text-zinc-400 hover:text-zinc-700 shrink-0"
+                        title="Arraste para reordenar"
+                      >
+                        <Icon name="grip-vertical" className="w-4 h-4" />
+                      </div>
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-xs text-zinc-400">#{idx + 1}</span>
+                          <span className="font-bold text-sm text-zinc-950">{q.label}</span>
+                          <span className="text-[10px] font-bold bg-zinc-200 text-zinc-800 px-2 py-0.5 rounded-full">
+                            {q.type === 'address' ? 'Endereço (CEP)' : q.type}
+                          </span>
+                          {q.required && (
+                            <span className="text-[10px] font-semibold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">Obrigatória</span>
+                          )}
+                        </div>
+                        {q.options && q.options.length > 0 && (
+                          <span className="text-xs text-zinc-500 block">Opções: {q.options.join(', ')}</span>
+                        )}
+                        {q.derivedQuestion && (
+                          <div className="pl-3 border-l-2 border-emerald-500 text-xs text-emerald-900 mt-1">
+                            ↳ <strong>Sub-pergunta (Se "{q.derivedQuestion.triggerValue}"):</strong> {q.derivedQuestion.label}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    {q.options && q.options.length > 0 && (
-                      <span className="text-xs text-zinc-500 block">Opções: {q.options.join(', ')}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex flex-col mr-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveQuestion(idx, idx - 1)}
+                          className="p-0.5 text-zinc-400 hover:text-zinc-900 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                          title="Mover para cima"
+                        >
+                          <Icon name="chevron-up" className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === questions.length - 1}
+                          onClick={() => handleMoveQuestion(idx, idx + 1)}
+                          className="p-0.5 text-zinc-400 hover:text-zinc-900 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                          title="Mover para baixo"
+                        >
+                          <Icon name="chevron-down" className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditModal(q)}
+                        className="p-2 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70 rounded-lg transition cursor-pointer"
+                        title="Editar pergunta"
+                      >
+                        <Icon name="edit-2" className="w-4 h-4" />
+                      </button>
+                      {!q.isCore && (
+                        <button
+                          type="button"
+                          onClick={() => removeQuestion(q.id)}
+                          className="p-2 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                          title="Apagar pergunta"
+                        >
+                          <Icon name="trash-2" className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* POPUP (MODAL) DE EDIÇÃO DE PERGUNTA DE INSCRIÇÃO */}
+          {editModalQuestion && (
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
+              <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Icon name="edit-2" className="w-4 h-4 text-emerald-400" />
+                    <h3 className="font-bold text-base">Editar Pergunta da Inscrição</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditModalQuestion(null)}
+                    className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+                  >
+                    <Icon name="x-circle" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveEditModal} className="p-6 overflow-y-auto space-y-4 text-sm">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Título / Enunciado</label>
+                    <input
+                      type="text"
+                      required
+                      value={editLabel}
+                      onChange={(e) => setEditLabel(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Tipo de Campo</label>
+                    <select
+                      value={editType}
+                      onChange={(e) => setEditType(e.target.value)}
+                      disabled={editModalQuestion.isCore}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      <option value="text">Texto Curto</option>
+                      <option value="textarea">Texto Longo</option>
+                      <option value="phone">Telefone / WhatsApp</option>
+                      <option value="address">Endereço (com busca automática por CEP)</option>
+                      <option value="date">Data</option>
+                      <option value="select">Seleção (Múltipla Escolha)</option>
+                      <option value="photo">Foto (Upload / Câmera)</option>
+                    </select>
+                    {editModalQuestion.isCore && (
+                      <span className="text-[10px] text-zinc-500 block mt-1">
+                        O tipo deste campo essencial do sistema não pode ser alterado.
+                      </span>
                     )}
-                    {q.derivedQuestion && (
-                      <div className="pl-3 border-l-2 border-emerald-500 text-xs text-emerald-900 mt-1">
-                        ↳ <strong>Sub-pergunta (Se "{q.derivedQuestion.triggerValue}"):</strong> {q.derivedQuestion.label}
+                  </div>
+
+                  {(editModalQuestion.isCore ? editModalQuestion.type : editType) === 'select' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Opções (separadas por vírgula)</label>
+                      <input
+                        type="text"
+                        value={editOptions}
+                        onChange={(e) => setEditOptions(e.target.value)}
+                        placeholder="Sim, Não, Em breve"
+                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="checkbox"
+                      id="editReqCheckbox"
+                      checked={editRequired}
+                      onChange={(e) => setEditRequired(e.target.checked)}
+                      className="w-4 h-4 rounded text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                    />
+                    <label htmlFor="editReqCheckbox" className="text-xs font-semibold text-zinc-700 cursor-pointer">
+                      Pergunta obrigatória
+                    </label>
+                  </div>
+
+                  <div className="pt-3 border-t border-zinc-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="font-bold text-xs text-zinc-900 block">Pergunta Derivada (Condicional)</span>
+                        <span className="text-[11px] text-zinc-500">Exibir sub-pergunta caso resposta atenda à condição.</span>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editEnableDerived}
+                          onChange={(e) => setEditEnableDerived(e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-zinc-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                      </label>
+                    </div>
+
+                    {editEnableDerived && (
+                      <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Valor Gatilho (Ex: Sim)</label>
+                          <input
+                            type="text"
+                            value={editDerivedTriggerValue}
+                            onChange={(e) => setEditDerivedTriggerValue(e.target.value)}
+                            placeholder="Ex: Sim"
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Enunciado da Sub-pergunta</label>
+                          <input
+                            type="text"
+                            value={editDerivedLabel}
+                            onChange={(e) => setEditDerivedLabel(e.target.value)}
+                            placeholder="Ex: Qual a data ou igreja do batismo?"
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Tipo da Sub-pergunta</label>
+                          <select
+                            value={editDerivedType}
+                            onChange={(e) => setEditDerivedType(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold cursor-pointer"
+                          >
+                            <option value="text">Texto Curto</option>
+                            <option value="textarea">Texto Longo</option>
+                            <option value="select">Seleção (Múltipla Escolha)</option>
+                          </select>
+                        </div>
+                        {editDerivedType === 'select' && (
+                          <div>
+                            <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Opções da Sub-pergunta (vírgula)</label>
+                            <input
+                              type="text"
+                              value={editDerivedOptions}
+                              onChange={(e) => setEditDerivedOptions(e.target.value)}
+                              placeholder="Opção 1, Opção 2"
+                              className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
-                  {!q.isCore && (
+
+                  <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200">
                     <button
                       type="button"
-                      onClick={() => removeQuestion(q.id)}
-                      className="p-2 text-zinc-400 hover:text-red-600 rounded-lg transition cursor-pointer"
-                      title="Apagar pergunta"
+                      onClick={() => setEditModalQuestion(null)}
+                      className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl transition cursor-pointer"
                     >
-                      <Icon name="trash-2" className="w-4 h-4" />
+                      Cancelar
                     </button>
-                  )}
-                </div>
-              ))}
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-sm"
+                    >
+                      Salvar Alterações
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       );
     }
 
     // --- GERENCIAMENTO DE PERGUNTAS DE ENTREVISTA ---
-    function InterviewQuestionsManager({ interviewQuestions, saveInterviewQuestion, removeInterviewQuestion, showToast }) {
+    function InterviewQuestionsManager({ interviewQuestions, saveInterviewQuestion, reorderInterviewQuestions, removeInterviewQuestion, showToast }) {
       const [newIQLabel, setNewIQLabel] = useState('');
       const [newIQType, setNewIQType] = useState('select');
       const [newIQRequired, setNewIQRequired] = useState(true);
@@ -6555,6 +7517,52 @@ Observações: ${notesText || 'Nenhuma'}`;
       const [derivedLabel, setDerivedLabel] = useState('');
       const [derivedType, setDerivedType] = useState('textarea');
       const [derivedOptions, setDerivedOptions] = useState('');
+
+      // Estados para Drag-and-Drop de reordenação
+      const [draggedIQIdx, setDraggedIQIdx] = useState(null);
+      const [dragOverIQIdx, setDragOverIQIdx] = useState(null);
+
+      // Estados exclusivos para o Popup (Modal) de Edição de Critério
+      const [editModalIQ, setEditModalIQ] = useState(null);
+      const [editIQLabel, setEditIQLabel] = useState('');
+      const [editIQType, setEditIQType] = useState('select');
+      const [editIQRequired, setEditIQRequired] = useState(true);
+      const [editIQOptions, setEditIQOptions] = useState('');
+      const [editIQEnableDerived, setEditIQEnableDerived] = useState(false);
+      const [editIQDerivedTriggerValue, setEditIQDerivedTriggerValue] = useState('');
+      const [editIQDerivedLabel, setEditIQDerivedLabel] = useState('');
+      const [editIQDerivedType, setEditIQDerivedType] = useState('textarea');
+      const [editIQDerivedOptions, setEditIQDerivedOptions] = useState('');
+
+      const handleMoveIQ = async (fromIndex, toIndex) => {
+        if (fromIndex === null || toIndex === null || fromIndex === toIndex || toIndex < 0 || toIndex >= interviewQuestions.length) return;
+        const copy = [...interviewQuestions];
+        const [movedItem] = copy.splice(fromIndex, 1);
+        copy.splice(toIndex, 0, movedItem);
+        await reorderInterviewQuestions(copy);
+        showToast('Ordem dos critérios atualizada!');
+      };
+
+      const handleOpenEditIQModal = (iq) => {
+        setEditModalIQ(iq);
+        setEditIQLabel(iq.label || '');
+        setEditIQType(iq.type || 'select');
+        setEditIQRequired(!!iq.required);
+        setEditIQOptions(Array.isArray(iq.options) ? iq.options.join(', ') : '');
+        if (iq.derivedQuestion) {
+          setEditIQEnableDerived(true);
+          setEditIQDerivedTriggerValue(iq.derivedQuestion.triggerValue || '');
+          setEditIQDerivedLabel(iq.derivedQuestion.label || '');
+          setEditIQDerivedType(iq.derivedQuestion.type || 'textarea');
+          setEditIQDerivedOptions(Array.isArray(iq.derivedQuestion.options) ? iq.derivedQuestion.options.join(', ') : '');
+        } else {
+          setEditIQEnableDerived(false);
+          setEditIQDerivedTriggerValue('');
+          setEditIQDerivedLabel('');
+          setEditIQDerivedType('textarea');
+          setEditIQDerivedOptions('');
+        }
+      };
 
       const handleAddInterviewQuestion = async (e) => {
         e.preventDefault();
@@ -6589,7 +7597,38 @@ Observações: ${notesText || 'Nenhuma'}`;
         setDerivedTriggerValue('');
         setDerivedLabel('');
         setDerivedOptions('');
-        showToast('Critério de entrevista com sub-pergunta adicionado!');
+        showToast('Critério de entrevista adicionado!');
+      };
+
+      const handleSaveEditIQModal = async (e) => {
+        e.preventDefault();
+        if (!editModalIQ || !editIQLabel.trim()) return;
+        const opts = editIQType === 'select' ? editIQOptions.split(',').map(s => s.trim()).filter(Boolean) : [];
+
+        let derivedQuestionObj = null;
+        if (editIQEnableDerived && editIQDerivedLabel.trim()) {
+          const dOpts = editIQDerivedType === 'select' ? editIQDerivedOptions.split(',').map(s => s.trim()).filter(Boolean) : [];
+          derivedQuestionObj = {
+            id: editModalIQ.derivedQuestion?.id || `diq-${Date.now()}`,
+            label: editIQDerivedLabel.trim(),
+            type: editIQDerivedType,
+            required: true,
+            options: dOpts,
+            triggerValue: editIQDerivedTriggerValue.trim()
+          };
+        }
+
+        await saveInterviewQuestion({
+          ...editModalIQ,
+          label: editIQLabel.trim(),
+          type: editIQType,
+          required: editIQRequired,
+          options: opts,
+          derivedQuestion: derivedQuestionObj
+        });
+
+        setEditModalIQ(null);
+        showToast('Critério de entrevista atualizado com sucesso!');
       };
 
       return (
@@ -6633,6 +7672,17 @@ Observações: ${notesText || 'Nenhuma'}`;
                   />
                 </div>
               )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="reqIQCheckbox"
+                  checked={newIQRequired}
+                  onChange={(e) => setNewIQRequired(e.target.checked)}
+                  className="w-4 h-4 rounded text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                />
+                <label htmlFor="reqIQCheckbox" className="text-xs font-semibold text-zinc-700 cursor-pointer">Critério obrigatório</label>
+              </div>
 
               {/* Toggle Switch para Pergunta Derivada na Entrevista */}
               <div className="pt-3 border-t border-zinc-200 space-y-3">
@@ -6699,37 +7749,275 @@ Observações: ${notesText || 'Nenhuma'}`;
           </div>
 
           <div className="lg:col-span-7 bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
-            <h3 className="font-bold text-sm uppercase text-zinc-900">Critérios Cadastrados ({interviewQuestions.length})</h3>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+              <h3 className="font-bold text-sm uppercase text-zinc-900">Critérios Cadastrados ({interviewQuestions.length})</h3>
+              <span className="text-[11px] text-zinc-500 flex items-center gap-1">
+                <Icon name="grip-vertical" className="w-3.5 h-3.5 text-zinc-400" />
+                <span>Arraste os cards para mudar a ordem</span>
+              </span>
+            </div>
             <div className="space-y-3">
-              {interviewQuestions.map((iq, idx) => (
-                <div key={iq.id} className="p-4 rounded-xl border border-zinc-200 flex items-center justify-between gap-3 bg-zinc-50">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-zinc-400">#{idx + 1}</span>
-                      <span className="font-bold text-sm text-zinc-950">{iq.label}</span>
-                      <span className="text-[10px] font-bold bg-zinc-200 text-zinc-800 px-2 py-0.5 rounded-full">{iq.type}</span>
-                    </div>
-                    {iq.options && iq.options.length > 0 && (
-                      <span className="text-xs text-zinc-500 block">Opções: {iq.options.join(', ')}</span>
-                    )}
-                    {iq.derivedQuestion && (
-                      <div className="pl-3 border-l-2 border-emerald-500 text-xs text-emerald-900 mt-1">
-                        ↳ <strong>Sub-pergunta (Se "{iq.derivedQuestion.triggerValue}"):</strong> {iq.derivedQuestion.label}
+              {interviewQuestions.map((iq, idx) => {
+                const isDragging = draggedIQIdx === idx;
+                const isDragOver = dragOverIQIdx === idx && draggedIQIdx !== idx;
+
+                return (
+                  <div
+                    key={iq.id}
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggedIQIdx(idx);
+                      e.dataTransfer.effectAllowed = 'move';
+                      try {
+                        e.dataTransfer.setData('text/plain', String(idx));
+                      } catch (err) {}
+                    }}
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      if (draggedIQIdx !== null && draggedIQIdx !== idx) {
+                        setDragOverIQIdx(idx);
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverIQIdx !== idx) {
+                        setDragOverIQIdx(idx);
+                      }
+                    }}
+                    onDrop={async (e) => {
+                      e.preventDefault();
+                      const rawIdx = e.dataTransfer.getData('text/plain');
+                      const from = draggedIQIdx !== null ? draggedIQIdx : (rawIdx !== '' ? Number(rawIdx) : null);
+                      setDraggedIQIdx(null);
+                      setDragOverIQIdx(null);
+                      if (from !== null && !isNaN(from) && from !== idx) {
+                        await handleMoveIQ(from, idx);
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setDraggedIQIdx(null);
+                      setDragOverIQIdx(null);
+                    }}
+                    className={`p-4 rounded-xl border flex items-center justify-between gap-3 transition select-none cursor-grab active:cursor-grabbing ${
+                      isDragging
+                        ? 'opacity-45 bg-zinc-100 border-dashed border-zinc-400 scale-[0.99]'
+                        : isDragOver
+                          ? 'bg-emerald-50/70 border-2 border-emerald-500 shadow-sm'
+                          : 'bg-zinc-50 border-zinc-200 hover:border-zinc-300'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div
+                        className="mt-0.5 p-1 text-zinc-400 hover:text-zinc-700 shrink-0"
+                        title="Arraste para reordenar"
+                      >
+                        <Icon name="grip-vertical" className="w-4 h-4" />
                       </div>
-                    )}
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-xs text-zinc-400">#{idx + 1}</span>
+                          <span className="font-bold text-sm text-zinc-950">{iq.label}</span>
+                          <span className="text-[10px] font-bold bg-zinc-200 text-zinc-800 px-2 py-0.5 rounded-full">{iq.type}</span>
+                          {iq.required && (
+                            <span className="text-[10px] font-semibold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">Obrigatório</span>
+                          )}
+                        </div>
+                        {iq.options && iq.options.length > 0 && (
+                          <span className="text-xs text-zinc-500 block">Opções: {iq.options.join(', ')}</span>
+                        )}
+                        {iq.derivedQuestion && (
+                          <div className="pl-3 border-l-2 border-emerald-500 text-xs text-emerald-900 mt-1">
+                            ↳ <strong>Sub-pergunta (Se "{iq.derivedQuestion.triggerValue}"):</strong> {iq.derivedQuestion.label}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex flex-col mr-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveIQ(idx, idx - 1)}
+                          className="p-0.5 text-zinc-400 hover:text-zinc-900 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                          title="Mover para cima"
+                        >
+                          <Icon name="chevron-up" className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === interviewQuestions.length - 1}
+                          onClick={() => handleMoveIQ(idx, idx + 1)}
+                          className="p-0.5 text-zinc-400 hover:text-zinc-900 disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                          title="Mover para baixo"
+                        >
+                          <Icon name="chevron-down" className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditIQModal(iq)}
+                        className="p-2 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70 rounded-lg transition cursor-pointer"
+                        title="Editar critério"
+                      >
+                        <Icon name="edit-2" className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeInterviewQuestion(iq.id)}
+                        className="p-2 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                        title="Apagar critério"
+                      >
+                        <Icon name="trash-2" className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* POPUP (MODAL) DE EDIÇÃO DE CRITÉRIO DE ENTREVISTA */}
+          {editModalIQ && (
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
+              <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Icon name="edit-2" className="w-4 h-4 text-emerald-400" />
+                    <h3 className="font-bold text-base">Editar Critério da Entrevista</h3>
                   </div>
                   <button
                     type="button"
-                    onClick={() => removeInterviewQuestion(iq.id)}
-                    className="p-2 text-zinc-400 hover:text-red-600 rounded-lg transition cursor-pointer"
-                    title="Apagar critério"
+                    onClick={() => setEditModalIQ(null)}
+                    className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
                   >
-                    <Icon name="trash-2" className="w-4 h-4" />
+                    <Icon name="x-circle" className="w-5 h-5" />
                   </button>
                 </div>
-              ))}
+
+                <form onSubmit={handleSaveEditIQModal} className="p-6 overflow-y-auto space-y-4 text-sm">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Título / Enunciado do Critério</label>
+                    <input
+                      type="text"
+                      required
+                      value={editIQLabel}
+                      onChange={(e) => setEditIQLabel(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Tipo de Avaliação</label>
+                    <select
+                      value={editIQType}
+                      onChange={(e) => setEditIQType(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer"
+                    >
+                      <option value="select">Seleção (Múltipla Escolha)</option>
+                      <option value="textarea">Texto / Anotação Detalhada</option>
+                    </select>
+                  </div>
+
+                  {editIQType === 'select' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Opções (separadas por vírgula)</label>
+                      <input
+                        type="text"
+                        value={editIQOptions}
+                        onChange={(e) => setEditIQOptions(e.target.value)}
+                        placeholder="Excelente, Bom, Regular"
+                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="checkbox"
+                      id="editReqIQCheckbox"
+                      checked={editIQRequired}
+                      onChange={(e) => setEditIQRequired(e.target.checked)}
+                      className="w-4 h-4 rounded text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                    />
+                    <label htmlFor="editReqIQCheckbox" className="text-xs font-semibold text-zinc-700 cursor-pointer">
+                      Critério obrigatório
+                    </label>
+                  </div>
+
+                  <div className="pt-3 border-t border-zinc-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="font-bold text-xs text-zinc-900 block">Pergunta Derivada (Condicional)</span>
+                        <span className="text-[11px] text-zinc-500">Exibir sub-pergunta caso resposta atenda à condição.</span>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editIQEnableDerived}
+                          onChange={(e) => setEditIQEnableDerived(e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-zinc-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                      </label>
+                    </div>
+
+                    {editIQEnableDerived && (
+                      <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Valor Gatilho (Ex: Precisa de Alinhamento)</label>
+                          <input
+                            type="text"
+                            value={editIQDerivedTriggerValue}
+                            onChange={(e) => setEditIQDerivedTriggerValue(e.target.value)}
+                            placeholder="Ex: Precisa de Alinhamento"
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Enunciado da Sub-pergunta</label>
+                          <input
+                            type="text"
+                            value={editIQDerivedLabel}
+                            onChange={(e) => setEditIQDerivedLabel(e.target.value)}
+                            placeholder="Ex: Descreva quais pontos precisam de alinhamento pastoral."
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Tipo da Sub-pergunta</label>
+                          <select
+                            value={editIQDerivedType}
+                            onChange={(e) => setEditIQDerivedType(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold cursor-pointer"
+                          >
+                            <option value="textarea">Texto Longo</option>
+                            <option value="text">Texto Curto</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200">
+                    <button
+                      type="button"
+                      onClick={() => setEditModalIQ(null)}
+                      className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl transition cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-sm"
+                    >
+                      Salvar Alterações
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       );
     }
