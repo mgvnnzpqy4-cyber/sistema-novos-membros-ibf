@@ -1655,9 +1655,11 @@
 
       const handleSubmit = async (e) => {
         e.preventDefault();
-        const isDeadlinePassed = activeClass?.registrationDeadline && new Date().toISOString().split('T')[0] > activeClass.registrationDeadline;
-        if (!activeClass?.isOpen || isDeadlinePassed) {
-          showToast('As inscrições para esta turma estão encerradas.', 'error');
+        const todayStr = new Date().toISOString().split('T')[0];
+        const isNotYetOpen = activeClass?.registrationStartDate && todayStr < activeClass.registrationStartDate;
+        const isDeadlinePassed = activeClass?.registrationDeadline && todayStr > activeClass.registrationDeadline;
+        if (!activeClass?.isOpen || isNotYetOpen || isDeadlinePassed) {
+          showToast(isNotYetOpen ? 'As inscrições para esta turma ainda não foram abertas.' : 'As inscrições para esta turma estão encerradas.', 'error');
           return;
         }
 
@@ -5478,6 +5480,7 @@
     // --- GERENCIAMENTO DE TURMAS ---
     function AdminClassesTab({ classes, activeClass, setActiveClassId, saveClass, removeClass, showToast, getSelfRegUrl, copySelfRegLink }) {
       const [newClassName, setNewClassName] = useState('');
+      const [newClassStartDate, setNewClassStartDate] = useState('');
       const [newClassDeadline, setNewClassDeadline] = useState('');
 
       const handleCreateClass = async (e) => {
@@ -5489,10 +5492,12 @@
           name: newClassName.trim(),
           isOpen: true,
           createdAt: new Date().toISOString().split('T')[0],
+          registrationStartDate: newClassStartDate || '',
           registrationDeadline: newClassDeadline || '',
           attendanceThreshold: 60
         });
         setNewClassName('');
+        setNewClassStartDate('');
         setNewClassDeadline('');
         setActiveClassId(newId);
         showToast('Turma criada com sucesso!');
@@ -5501,6 +5506,11 @@
       const handleToggleOpen = async (cls) => {
         await saveClass({ ...cls, isOpen: !cls.isOpen });
         showToast(cls.isOpen ? 'Turma encerrada.' : 'Turma reaberta!');
+      };
+
+      const handleUpdateStartDate = async (cls, dateVal) => {
+        await saveClass({ ...cls, registrationStartDate: dateVal });
+        showToast(dateVal ? `Data de abertura definida para ${dateVal.split('-').reverse().join('/')}` : 'Data de abertura removida.');
       };
 
       const handleUpdateDeadline = async (cls, dateVal) => {
@@ -5524,14 +5534,25 @@
                   className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-zinc-600 mb-1">Data Limite de Inscrição (Opcional)</label>
-                <input
-                  type="date"
-                  value={newClassDeadline}
-                  onChange={(e) => setNewClassDeadline(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-600 mb-1">Data de Abertura (Opcional)</label>
+                  <input
+                    type="date"
+                    value={newClassStartDate}
+                    onChange={(e) => setNewClassStartDate(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-600 mb-1">Data Limite (Opcional)</label>
+                  <input
+                    type="date"
+                    value={newClassDeadline}
+                    onChange={(e) => setNewClassDeadline(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
+                  />
+                </div>
               </div>
               <button
                 type="submit"
@@ -5547,8 +5568,10 @@
             <div className="space-y-3">
               {classes.map(cls => {
                 const isActive = activeClass?.id === cls.id;
-                const isDeadlinePassed = cls.registrationDeadline && new Date().toISOString().split('T')[0] > cls.registrationDeadline;
-                const effectivelyOpen = cls.isOpen && !isDeadlinePassed;
+                const todayStr = new Date().toISOString().split('T')[0];
+                const isNotYetOpen = cls.registrationStartDate && todayStr < cls.registrationStartDate;
+                const isDeadlinePassed = cls.registrationDeadline && todayStr > cls.registrationDeadline;
+                const effectivelyOpen = cls.isOpen && !isNotYetOpen && !isDeadlinePassed;
 
                 return (
                   <div key={cls.id} className={`p-4 rounded-xl border flex flex-col gap-3 ${
@@ -5559,9 +5582,13 @@
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm">{cls.name}</span>
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            effectivelyOpen ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                            effectivelyOpen 
+                              ? 'bg-emerald-100 text-emerald-800' 
+                              : isNotYetOpen 
+                                ? 'bg-amber-100 text-amber-800' 
+                                : 'bg-red-100 text-red-800'
                           }`}>
-                            {effectivelyOpen ? 'Aberta' : isDeadlinePassed ? 'Prazo Encerrado' : 'Encerrada'}
+                            {effectivelyOpen ? 'Aberta' : isNotYetOpen ? 'Aguardando Abertura' : isDeadlinePassed ? 'Prazo Encerrado' : 'Encerrada'}
                           </span>
                         </div>
                         <span className={`text-xs block font-mono ${isActive ? 'text-zinc-400' : 'text-zinc-500'}`}>
@@ -5609,38 +5636,73 @@
                       </div>
                     </div>
 
-                    <div className={`pt-2.5 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                    <div className={`pt-2.5 border-t grid grid-cols-1 sm:grid-cols-2 gap-3 ${
                       isActive ? 'border-zinc-800' : 'border-zinc-200'
                     }`}>
-                      <label className={`text-xs font-semibold flex items-center gap-1.5 ${
-                        isActive ? 'text-zinc-300' : 'text-zinc-600'
-                      }`}>
-                        <Icon name="calendar" className="w-3.5 h-3.5" />
-                        <span>Data Limite de Inscrição:</span>
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="date"
-                          value={cls.registrationDeadline || ''}
-                          onChange={(e) => handleUpdateDeadline(cls, e.target.value)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                            isActive 
-                              ? 'bg-zinc-800 border-zinc-700 text-white' 
-                              : 'bg-white border-zinc-300 text-zinc-900'
-                          }`}
-                        />
-                        {cls.registrationDeadline && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateDeadline(cls, '')}
-                            className={`text-[11px] font-semibold px-2 py-1 rounded transition cursor-pointer ${
-                              isActive ? 'text-zinc-400 hover:text-white' : 'text-zinc-500 hover:text-zinc-900'
+                      <div className="flex flex-col gap-1">
+                        <label className={`text-[11px] font-semibold flex items-center gap-1.5 ${
+                          isActive ? 'text-zinc-300' : 'text-zinc-600'
+                        }`}>
+                          <Icon name="calendar" className="w-3.5 h-3.5" />
+                          <span>Data de Abertura:</span>
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="date"
+                            value={cls.registrationStartDate || ''}
+                            onChange={(e) => handleUpdateStartDate(cls, e.target.value)}
+                            className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                              isActive 
+                                ? 'bg-zinc-800 border-zinc-700 text-white' 
+                                : 'bg-white border-zinc-300 text-zinc-900'
                             }`}
-                            title="Limpar data limite"
-                          >
-                            Limpar
-                          </button>
-                        )}
+                          />
+                          {cls.registrationStartDate && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateStartDate(cls, '')}
+                              className={`text-[11px] font-semibold px-2 py-1 rounded transition cursor-pointer ${
+                                isActive ? 'text-zinc-400 hover:text-white' : 'text-zinc-500 hover:text-zinc-900'
+                              }`}
+                              title="Limpar data de abertura"
+                            >
+                              Limpar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <label className={`text-[11px] font-semibold flex items-center gap-1.5 ${
+                          isActive ? 'text-zinc-300' : 'text-zinc-600'
+                        }`}>
+                          <Icon name="calendar" className="w-3.5 h-3.5" />
+                          <span>Data Limite de Inscrição:</span>
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="date"
+                            value={cls.registrationDeadline || ''}
+                            onChange={(e) => handleUpdateDeadline(cls, e.target.value)}
+                            className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                              isActive 
+                                ? 'bg-zinc-800 border-zinc-700 text-white' 
+                                : 'bg-white border-zinc-300 text-zinc-900'
+                            }`}
+                          />
+                          {cls.registrationDeadline && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateDeadline(cls, '')}
+                              className={`text-[11px] font-semibold px-2 py-1 rounded transition cursor-pointer ${
+                                isActive ? 'text-zinc-400 hover:text-white' : 'text-zinc-500 hover:text-zinc-900'
+                              }`}
+                              title="Limpar data limite"
+                            >
+                              Limpar
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
