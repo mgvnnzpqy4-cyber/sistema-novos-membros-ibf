@@ -349,12 +349,41 @@
       return formatted;
     };
 
+    const getLocalTodayStr = () => {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
+
+    const isLessonCompiled = (lesson, cand) => {
+      const val = cand?.attendance?.[lesson.id];
+      if (val === true || val === false || val === 'justificado') return true;
+      if (!lesson?.date) return true;
+      return lesson.date <= getLocalTodayStr();
+    };
+
     const isLessonAttended = (cand, lessonId) => {
       if (!cand?.attendance) return true;
       const val = cand.attendance[lessonId];
       if (val === false) return false;
       if (val === 'justificado') return true;
       return true;
+    };
+
+    const calculateAttendanceStats = (cand, lessons) => {
+      const allLessons = lessons || [];
+      const compiledLessons = allLessons.filter(l => isLessonCompiled(l, cand));
+      const totalCompiled = compiledLessons.length;
+      const attendedCount = compiledLessons.filter(l => isLessonAttended(cand, l.id)).length;
+      const percent = totalCompiled > 0 ? Math.round((attendedCount / totalCompiled) * 100) : 100;
+      return {
+        totalLessons: allLessons.length,
+        totalCompiled,
+        attendedCount,
+        percent
+      };
     };
 
     const getEvaluationBadgeClass = (evalText) => {
@@ -396,6 +425,15 @@
       return `${base}#autocadastro=${targetClass}`;
     };
 
+    const getStudentAttendanceUrl = (classId) => {
+      const targetClass = classId || 'turma-2026-1';
+      let base = window.location.href.split('#')[0].split('?')[0];
+      if (base.startsWith('blob:') || base.startsWith('about:') || !base.startsWith('http')) {
+        base = window.location.origin && window.location.origin !== 'null' && !window.location.origin.includes('localhost') ? window.location.origin + window.location.pathname : window.location.href.split('#')[0].split('?')[0];
+      }
+      return `${base}#presenca=${targetClass}`;
+    };
+
     const getWhatsAppUrl = (phone, message = '') => {
       const digits = (phone || '').replace(/\D/g, '');
       if (!digits) return '';
@@ -433,6 +471,7 @@
       const [fbUser, setFbUser] = useState(null);
       const [currentUser, setCurrentUser] = useState(null);
       const [isPublicSelfReg, setIsPublicSelfReg] = useState(false);
+      const [isPublicStudentAttendance, setIsPublicStudentAttendance] = useState(false);
       const [loginUsername, setLoginUsername] = useState('');
       const [loginPassword, setLoginPassword] = useState('');
       const [loginError, setLoginError] = useState('');
@@ -466,9 +505,11 @@
         try {
           const urlStr = window.location.href;
           let autoClass = null;
+          let attClass = null;
 
           const searchParams = new URLSearchParams(window.location.search);
           autoClass = searchParams.get('autocadastro');
+          attClass = searchParams.get('presenca');
 
           if (!autoClass && urlStr.includes('autocadastro=')) {
             const parts = urlStr.split('autocadastro=');
@@ -482,12 +523,27 @@
             if (match) autoClass = decodeURIComponent(match[1]);
           }
 
-          if (autoClass) {
+          if (!attClass && urlStr.includes('presenca=')) {
+            const parts = urlStr.split('presenca=');
+            if (parts.length > 1) {
+              attClass = decodeURIComponent(parts[1].split('&')[0].split('#')[0].split('?')[0]);
+            }
+          }
+
+          if (!attClass && window.location.hash.includes('presenca=')) {
+            const match = window.location.hash.match(/presenca=([^&]+)/);
+            if (match) attClass = decodeURIComponent(match[1]);
+          }
+
+          if (attClass) {
+            setActiveClassId(attClass);
+            setIsPublicStudentAttendance(true);
+          } else if (autoClass) {
             setActiveClassId(autoClass);
             setIsPublicSelfReg(true);
           }
         } catch (e) {
-          console.warn("Erro ao ler parâmetro de autocadastro:", e);
+          console.warn("Erro ao ler parâmetro de URL:", e);
         }
       }, []);
 
@@ -847,21 +903,85 @@
         }
       };
 
+      const copyStudentAttendanceLink = (classId) => {
+        const url = getStudentAttendanceUrl(classId || activeClass?.id);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(() => {
+            showToast('Link de presença do aluno copiado para a área de transferência!');
+          }).catch(() => fallbackCopy(url));
+        } else {
+          fallbackCopy(url);
+        }
+      };
+
       const fallbackCopy = (text) => {
         const textArea = document.createElement("textarea");
         textArea.value = text;
         textArea.style.position = "fixed";
+        textArea.style.opacity = "0";
         document.body.appendChild(textArea);
         textArea.focus();
         textArea.select();
         try {
           document.execCommand('copy');
-          showToast('Link copiado com sucesso!');
+          showToast('Link copiado para a área de transferência!');
         } catch (err) {
-          showToast('Erro ao copiar link.', 'error');
+          showToast('Não foi possível copiar o link automaticamente.', 'error');
         }
         document.body.removeChild(textArea);
       };
+
+      if (isPublicStudentAttendance) {
+        return (
+          <div className="min-h-screen bg-zinc-50 text-zinc-950 flex flex-col">
+            {toast && (
+              <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2.5 transition-all no-print ${
+                toast.type === 'error' ? 'bg-red-600 text-white border-red-700' : 'bg-zinc-900 text-white border-zinc-800'
+              }`}>
+                <Icon name={toast.type === 'error' ? 'alert-circle' : 'check-circle-2'} className="w-4 h-4" />
+                <span>{toast.message}</span>
+              </div>
+            )}
+
+            <header className="bg-white border-b border-zinc-200">
+              <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <img 
+                    src="https://ibfiladelfia.org/wp-content/uploads/2026/07/logo-horizontal.png" 
+                    alt="Logo IBF" 
+                    className="h-8 object-contain shrink-0"
+                    onError={(e) => { e.target.style.display = 'none'; }}
+                  />
+                  <div>
+                    <span className="font-bold text-zinc-950 tracking-tight text-sm sm:text-base block">Novos Membros IBF</span>
+                    <span className="text-xs text-zinc-500">Registro de Presença do Aluno</span>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setIsPublicStudentAttendance(false)}
+                  className="px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:text-zinc-950 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <Icon name="log-out" className="w-3.5 h-3.5" />
+                  <span>Área Restrita</span>
+                </button>
+              </div>
+            </header>
+
+            <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-8">
+              <StudentSelfAttendanceView
+                activeClass={activeClass}
+                classes={classes}
+                setActiveClassId={setActiveClassId}
+                lessons={classLessons}
+                candidates={classCandidates}
+                onSaveCandidate={saveCandidate}
+                showToast={showToast}
+              />
+            </main>
+          </div>
+        );
+      }
 
       if (isPublicSelfReg) {
         return (
@@ -1069,42 +1189,10 @@
           </header>
 
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-            {currentUser.role === 'integracao' && (
-              <IntegracaoView
-                activeClass={activeClass}
-                classes={classes}
-                questions={questions}
-                candidates={classCandidates}
-                onSubmitCandidate={saveCandidate}
-                integracaoTab={integracaoTab}
-                setIntegracaoTab={setIntegracaoTab}
-                showToast={showToast}
-                getSelfRegUrl={getSelfRegUrl}
-                copySelfRegLink={copySelfRegLink}
-                onOpenPublicSelfReg={() => setIsPublicSelfReg(true)}
-                onOpenLightbox={(src, title) => setLightboxPhoto({ src, title })}
-                formConfig={formConfig}
-              />
-            )}
-
-            {currentUser.role === 'organizador' && (
-              <OrganizerDashboardView
-                activeClass={activeClass}
-                classes={classes}
-                setActiveClassId={setActiveClassId}
-                candidates={classCandidates}
-                questions={questions}
-                interviewers={interviewers}
-                saveCandidate={saveCandidate}
-                showToast={showToast}
-                onOpenLightbox={(src, title) => setLightboxPhoto({ src, title })}
-              />
-            )}
-
-            {currentUser.role === 'admin' && (
+            {(currentUser.role === 'admin' || currentUser.role === 'organizador') && (
               <AdminView
-                isAdminRole={true}
-                isOrganizerRole={false}
+                isAdminRole={currentUser.role === 'admin'}
+                isOrganizerRole={currentUser.role === 'organizador'}
                 adminTab={adminTab}
                 setAdminTab={setAdminTab}
                 activeClass={activeClass}
@@ -1133,7 +1221,34 @@
                 showToast={showToast}
                 getSelfRegUrl={getSelfRegUrl}
                 copySelfRegLink={copySelfRegLink}
+                getStudentAttendanceUrl={getStudentAttendanceUrl}
+                copyStudentAttendanceLink={copyStudentAttendanceLink}
                 onOpenPublicSelfReg={() => setIsPublicSelfReg(true)}
+                onOpenPublicStudentAttendance={() => setIsPublicStudentAttendance(true)}
+                onOpenLightbox={(src, title) => setLightboxPhoto({ src, title })}
+                currentCalendarDate={currentCalendarDate}
+                setCurrentCalendarDate={setCurrentCalendarDate}
+                formConfig={formConfig}
+                saveFormConfig={saveFormConfig}
+              />
+            )}
+
+            {currentUser.role === 'integracao' && (
+              <IntegracaoView
+                activeClass={activeClass}
+                classes={classes}
+                questions={questions}
+                candidates={classCandidates}
+                onSubmitCandidate={saveCandidate}
+                integracaoTab={integracaoTab}
+                setIntegracaoTab={setIntegracaoTab}
+                showToast={showToast}
+                getSelfRegUrl={getSelfRegUrl}
+                copySelfRegLink={copySelfRegLink}
+                getStudentAttendanceUrl={getStudentAttendanceUrl}
+                copyStudentAttendanceLink={copyStudentAttendanceLink}
+                onOpenPublicSelfReg={() => setIsPublicSelfReg(true)}
+                onOpenPublicStudentAttendance={() => setIsPublicStudentAttendance(true)}
                 onOpenLightbox={(src, title) => setLightboxPhoto({ src, title })}
                 currentCalendarDate={currentCalendarDate}
                 setCurrentCalendarDate={setCurrentCalendarDate}
@@ -1155,6 +1270,9 @@
                 candidatesAll={candidates}
                 onOpenLightbox={(src, title) => setLightboxPhoto({ src, title })}
                 saveClass={saveClass}
+                getStudentAttendanceUrl={getStudentAttendanceUrl}
+                copyStudentAttendanceLink={copyStudentAttendanceLink}
+                onOpenPublicStudentAttendance={() => setIsPublicStudentAttendance(true)}
               />
             )}
 
@@ -2350,11 +2468,9 @@
       const spouse = candidate.spouseId ? candidates.find(c => c.id === candidate.spouseId) : null;
       const isInterviewDone = candidate.interviewStatus === 'concluida';
 
-      const totalLessons = (lessons || []).length;
-      const attendedCount = (lessons || []).filter(l => isLessonAttended(candidate, l.id)).length;
-      const percent = totalLessons > 0 ? Math.round((attendedCount / totalLessons) * 100) : 0;
+      const { totalLessons, totalCompiled, attendedCount, percent } = calculateAttendanceStats(candidate, lessons);
       const attendanceThreshold = activeClass?.attendanceThreshold ?? 60;
-      const isLowAttendance = totalLessons > 0 && percent < attendanceThreshold;
+      const isLowAttendance = totalCompiled > 0 && percent < attendanceThreshold;
 
       let effectiveEvaluation = candidate.evaluation || 'Aguardando Entrevista';
       let evalBoxBg = 'bg-zinc-50 border-zinc-200 text-zinc-900';
@@ -2393,311 +2509,486 @@
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
           <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
             <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
-              <h3 className="font-bold text-base truncate pr-3">Ficha de Inscrição: {name}</h3>
+              <div className="flex items-center gap-3 min-w-0">
+                {photo ? (
+                  <img
+                    src={photo}
+                    alt={name}
+                    onClick={() => onOpenLightbox && onOpenLightbox(photo, name)}
+                    className="w-10 h-10 rounded-full object-cover border border-zinc-700 cursor-zoom-in shrink-0"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-full bg-zinc-800 text-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">
+                    {name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h3 className="font-bold text-base truncate">Ficha de Inscrição: {name}</h3>
+                  {spouse && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectCandidate && onSelectCandidate(spouse)}
+                      className="text-xs text-rose-300 hover:text-rose-200 flex items-center gap-1 mt-0.5 cursor-pointer"
+                    >
+                      <Icon name="heart" className="w-3 h-3" />
+                      <span>Cônjuge: {getCandidateName(spouse)} (ver ficha)</span>
+                    </button>
+                  )}
+                </div>
+              </div>
               <button onClick={onClose} className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer">
                 <Icon name="x-circle" className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4 text-sm">
-              {photo && (
-                <div className="text-center">
-                  <img
-                    src={photo}
-                    alt="Foto"
-                    className="w-24 h-24 rounded-full object-cover border-2 border-zinc-300 mx-auto shadow-sm cursor-pointer"
-                    onClick={() => onOpenLightbox(photo, name)}
-                  />
-                </div>
-              )}
-
-              {spouse && (
-                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-xs text-rose-950 font-semibold">
-                    <Icon name="heart" className="w-4 h-4 text-rose-600" />
-                    <span>Vínculo de Casal com:</span>
+            <div className="p-6 overflow-y-auto space-y-5 text-sm flex-1">
+              {!isOrganizerRole && (
+                <div className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${evalBoxBg}`}>
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider opacity-75 block">Status da Entrevista / Parecer</span>
+                    <span className="font-bold text-sm block mt-0.5">{effectiveEvaluation}</span>
+                    {candidate.notes && <span className="text-xs opacity-85 block mt-1">{candidate.notes}</span>}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onSelectCandidate(spouse)}
-                    className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-full transition cursor-pointer"
-                  >
-                    {getCandidateName(spouse).split(' ')[0]} (Ver Ficha)
-                  </button>
+                  <span className={getEvaluationBadgeClass(effectiveEvaluation)}>
+                    {isInterviewDone ? 'Concluída' : 'Pendente'}
+                  </span>
                 </div>
               )}
 
-              {/* Botão para abrir a entrevista caso tenha sido realizada */}
-              <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl flex items-center justify-between gap-3">
-                <div>
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-zinc-700">Status da Entrevista</h4>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    {isInterviewDone ? 'Entrevista realizada e concluída.' : 'Entrevista ainda não foi realizada.'}
-                  </p>
+              {lessons && lessons.length > 0 && (
+                <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-zinc-700">Frequência nas Aulas</span>
+                    <span className={`text-xs font-extrabold ${isLowAttendance && !candidate.attendanceJustified ? 'text-red-600' : 'text-emerald-700'}`}>
+                      {totalCompiled === 0
+                        ? `100% Inicial (${totalLessons} aulas aguardando)`
+                        : `${percent}% (${attendedCount}/${totalCompiled} compiladas)`}
+                    </span>
+                  </div>
+                  <div className="w-full bg-zinc-200 h-2 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${isLowAttendance && !candidate.attendanceJustified ? 'bg-red-600' : 'bg-emerald-600'}`}
+                      style={{ width: `${percent}%` }}
+                    />
+                  </div>
+                  {isLowAttendance && saveCandidate && (
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleToggleJustify}
+                        className="px-3 py-1 bg-white border border-zinc-300 hover:bg-zinc-100 text-xs font-semibold rounded-lg transition cursor-pointer"
+                      >
+                        {candidate.attendanceJustified ? 'Remover Justificativa de Faltas' : 'Justificar Faltas'}
+                      </button>
+                    </div>
+                  )}
                 </div>
-                {isInterviewDone ? (
+              )}
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-xs font-bold uppercase tracking-wider text-zinc-500">Respostas do Formulário</span>
+                {saveCandidate && !isEditing && (
                   <button
                     type="button"
-                    onClick={() => setShowInterviewModal(true)}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-sm cursor-pointer flex items-center gap-1.5 shrink-0"
+                    onClick={() => setIsEditing(true)}
+                    className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer flex items-center gap-1.5"
                   >
-                    <Icon name="file-text" className="w-4 h-4" />
-                    <span>Abrir Entrevista Realizada</span>
+                    <Icon name="edit-2" className="w-3.5 h-3.5" />
+                    <span>Editar Dados de Inscrição</span>
                   </button>
-                ) : (
-                  <span className="px-3 py-1 bg-amber-100 text-amber-800 text-xs font-bold rounded-full">
-                    Pendente
-                  </span>
                 )}
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-zinc-500">Respostas do Formulário</h4>
-                  {saveCandidate && !isEditing && (
-                    <button
-                      type="button"
-                      onClick={() => setIsEditing(true)}
-                      className="px-3 py-1 bg-zinc-900 text-white text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                    >
-                      <Icon name="edit-2" className="w-3.5 h-3.5" />
-                      <span>Editar Dados de Inscrição</span>
-                    </button>
-                  )}
-                </div>
-
-                {isEditing ? (
-                  <form onSubmit={handleSaveEditedAnswers} className="space-y-3 pt-2">
-                    {questions.map(q => {
-                      if (q.type === 'photo') return null;
-                      if (q.type === 'address') {
-                        const addr = (typeof editedAnswers[q.id] === 'object' && editedAnswers[q.id] !== null)
-                          ? editedAnswers[q.id]
-                          : { cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' };
-                        return (
-                          <div key={q.id} className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2">
-                            <label className="block text-xs font-bold text-zinc-800">{q.label}</label>
-                            <div className="grid grid-cols-3 gap-2">
-                              <input
-                                type="text"
-                                placeholder="CEP"
-                                value={addr.cep || ''}
-                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, cep: formatCepBR(e.target.value) } }))}
-                                className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
-                              />
-                              <input
-                                type="text"
-                                placeholder="Rua / Logradouro"
-                                value={addr.rua || ''}
-                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, rua: e.target.value } }))}
-                                className="col-span-2 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
-                              />
-                            </div>
-                            <div className="grid grid-cols-3 gap-2">
-                              <input
-                                type="text"
-                                placeholder="Número"
-                                value={addr.numero || ''}
-                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, numero: e.target.value } }))}
-                                className="px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
-                              />
-                              <input
-                                type="text"
-                                placeholder="Complemento"
-                                value={addr.complemento || ''}
-                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, complemento: e.target.value } }))}
-                                className="col-span-2 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
-                              />
-                            </div>
-                            <div className="grid grid-cols-12 gap-2">
-                              <input
-                                type="text"
-                                placeholder="Bairro"
-                                value={addr.bairro || ''}
-                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, bairro: e.target.value } }))}
-                                className="col-span-5 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
-                              />
-                              <input
-                                type="text"
-                                placeholder="Cidade"
-                                value={addr.cidade || ''}
-                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, cidade: e.target.value } }))}
-                                className="col-span-5 px-2.5 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs"
-                              />
-                              <input
-                                type="text"
-                                maxLength={2}
-                                placeholder="UF"
-                                value={addr.uf || ''}
-                                onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: { ...addr, uf: e.target.value.toUpperCase() } }))}
-                                className="col-span-2 px-2 py-1.5 bg-white border border-zinc-300 rounded-lg text-xs uppercase"
-                              />
-                            </div>
-                          </div>
-                        );
-                      }
-                      return (
-                        <div key={q.id}>
-                          <label className="block text-xs font-semibold text-zinc-700 mb-1">{q.label}</label>
+              {isEditing ? (
+                <form onSubmit={handleSaveEditedAnswers} className="space-y-3">
+                  {questions.map(q => {
+                    if (q.type === 'photo') return null;
+                    const val = editedAnswers[q.id];
+                    return (
+                      <div key={q.id}>
+                        <label className="block text-xs font-semibold text-zinc-700 mb-1">{q.label}</label>
+                        {q.type === 'address' || typeof val === 'object' ? (
                           <input
                             type="text"
-                            value={editedAnswers[q.id] || ''}
+                            value={formatAddressDisplay(val)}
                             onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
                             className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
                           />
-                        </div>
-                      );
-                    })}
-                    <div className="flex justify-end gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditedAnswers(candidate?.answers || {});
-                          setIsEditing(false);
-                        }}
-                        className="px-3 py-1.5 bg-zinc-100 text-zinc-700 text-xs font-semibold rounded-lg cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg cursor-pointer shadow-sm"
-                      >
-                        Salvar Alterações
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="space-y-2">
-                    {questions.map(q => {
-                      const val = candidate.answers?.[q.id];
-                      if ((!val && val !== 0) || q.type === 'photo') return null;
-                      let displayVal = q.type === 'address' || typeof val === 'object' ? formatAddressDisplay(val) : val;
-                      if (q.type === 'date' || (typeof displayVal === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(displayVal.trim()))) {
-                        displayVal = formatDateWithAge(displayVal, q.label);
-                      }
-                      if (!displayVal) return null;
-                      return (
-                        <div key={q.id} className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                          <span className="font-semibold text-xs text-zinc-600 block">{q.label}</span>
-                          <span className="text-zinc-950 block mt-0.5">{displayVal}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {!isOrganizerRole && (
-                <>
-                  {/* Termômetro de Frequência */}
-                  <div className="p-4 bg-orange-50/60 rounded-2xl border border-orange-200 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center">
-                          <Icon name="thermometer" className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <h4 className="font-bold text-xs uppercase tracking-wider text-orange-950">Termômetro de Frequência nas Aulas</h4>
-                          <p className="text-[11px] text-orange-800">{attendedCount} de {totalLessons} aulas ({percent}%)</p>
-                        </div>
+                        ) : q.type === 'select' ? (
+                          <select
+                            value={val || ''}
+                            onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                            className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
+                          >
+                            <option value="">Selecione...</option>
+                            {(q.options || []).map((opt, idx) => (
+                              <option key={idx} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type={q.type === 'date' ? 'date' : 'text'}
+                            value={val || ''}
+                            onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                            className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
+                          />
+                        )}
                       </div>
-                      <span className="text-base font-extrabold text-orange-700">{percent}%</span>
-                    </div>
-
-                    <div className="w-full bg-orange-100 h-3 rounded-full overflow-hidden p-0.5 border border-orange-200">
-                      <div className="bg-orange-600 h-full rounded-full transition-all duration-500" style={{ width: `${percent}%` }} />
-                    </div>
-                  </div>
-
-                  {/* Parecer / Status */}
-                  <div className={`p-4 rounded-xl border space-y-3 ${evalBoxBg}`}>
-                    <div className="flex items-center justify-between">
-                      <h4 className="font-bold text-xs uppercase tracking-wider opacity-85">Parecer / Status</h4>
-                      {isLowAttendance && saveCandidate && !isOrganizerRole && (
-                        <button
-                          type="button"
-                          onClick={handleToggleJustify}
-                          className="px-3 py-1 bg-white hover:bg-zinc-100 border border-zinc-300 rounded-lg text-xs font-bold text-zinc-800 transition cursor-pointer shadow-2xs"
-                        >
-                          {candidate.attendanceJustified ? 'Remover Justificativa' : 'Justificar Faltas'}
-                        </button>
-                      )}
-                    </div>
-                    <div>
-                      <span className={getEvaluationBadgeClass(effectiveEvaluation)}>
-                        {effectiveEvaluation}
-                      </span>
-                      {isLowAttendance && !candidate.attendanceJustified && (
-                        <span className="text-[11px] text-red-700 block mt-1.5 font-medium">
-                          Frequência abaixo de {attendanceThreshold}% (Reprovado automaticamente por falta).
-                        </span>
-                      )}
-                    </div>
-                    {candidate.notes && <p className="text-xs mt-1 opacity-90">Observações: {candidate.notes}</p>}
-                  </div>
-                </>
-              )}
-
-              <div className="pt-2 flex justify-end">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-5 py-2 bg-zinc-900 text-white text-xs font-semibold rounded-lg cursor-pointer"
-                >
-                  Fechar
-                </button>
-              </div>
-            </div>
-
-            {/* Modal para Visualizar a Entrevista Realizada */}
-            {showInterviewModal && (
-              <div className="absolute inset-0 z-50 bg-white flex flex-col">
-                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
-                  <h3 className="font-bold text-base">Entrevista Realizada: {name}</h3>
-                  <button onClick={() => setShowInterviewModal(false)} className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer">
-                    <Icon name="x-circle" className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <div className="p-6 overflow-y-auto space-y-4 text-sm flex-1">
-                  <div className="space-y-3">
-                    <h4 className="font-bold text-xs uppercase tracking-wider text-zinc-500">Critérios Avaliados na Entrevista</h4>
-                    {interviewQuestions.map(iq => {
-                      const ansVal = candidate.interviewAnswers?.[iq.id];
-                      if (!ansVal) return null;
-                      return (
-                        <div key={iq.id} className="p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                          <span className="font-semibold text-xs text-zinc-600 block">{iq.label}</span>
-                          <span className="text-zinc-950 font-medium block mt-0.5">{ansVal}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2">
-                    <h4 className="font-bold text-xs uppercase tracking-wider text-emerald-900">Parecer Final</h4>
-                    <div>
-                      <span className={getEvaluationBadgeClass(candidate.evaluation)}>
-                        {candidate.evaluation || 'Aprovado'}
-                      </span>
-                    </div>
-                    {candidate.notes && (
-                      <p className="text-xs text-emerald-950 mt-1"><strong>Observações:</strong> {candidate.notes}</p>
-                    )}
-                  </div>
-
-                  <div className="flex justify-end pt-4 border-t border-zinc-200">
+                    );
+                  })}
+                  <div className="flex justify-end gap-2 pt-2">
                     <button
                       type="button"
-                      onClick={() => setShowInterviewModal(false)}
-                      className="px-5 py-2 bg-zinc-900 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                      onClick={() => {
+                        setIsEditing(false);
+                        setEditedAnswers(candidate?.answers || {});
+                      }}
+                      className="px-3.5 py-1.5 bg-zinc-100 text-zinc-700 text-xs font-semibold rounded-lg cursor-pointer"
                     >
-                      Voltar à Ficha
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 bg-emerald-600 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                    >
+                      Salvar Alterações
                     </button>
                   </div>
+                </form>
+              ) : (
+                <div className="space-y-2.5">
+                  {questions.map(q => {
+                    const val = candidate.answers?.[q.id];
+                    if (val === undefined || val === '' || val === null) return null;
+                    if (q.type === 'photo' || String(val).startsWith('data:image')) return null;
+
+                    let displayVal = val;
+                    if (q.type === 'address' || typeof val === 'object') {
+                      displayVal = formatAddressDisplay(val);
+                    } else if (q.type === 'date' || (q.label || '').toLowerCase().includes('nascimento')) {
+                      displayVal = formatDateWithAge(String(val), q.label);
+                    }
+
+                    const subQ = q.derivedQuestion;
+                    const subVal = subQ ? candidate.answers?.[subQ.id] : null;
+
+                    return (
+                      <div key={q.id} className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-1">
+                        <span className="text-xs font-semibold text-zinc-500 block">{q.label}</span>
+                        <span className="text-sm font-semibold text-zinc-950 block whitespace-pre-line">{displayVal}</span>
+                        {subQ && subVal && (
+                          <div className="mt-2 pt-2 border-t border-zinc-200 text-xs">
+                            <span className="text-zinc-500 block">{subQ.label}:</span>
+                            <span className="font-semibold text-zinc-900">{String(subVal)}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {isInterviewDone && interviewQuestions && interviewQuestions.length > 0 && candidate.interviewAnswers && (
+                    <div className="pt-4 space-y-2.5">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">Respostas da Entrevista</span>
+                      {interviewQuestions.map(iq => {
+                        const ans = candidate.interviewAnswers?.[iq.id];
+                        if (!ans) return null;
+                        return (
+                          <div key={iq.id} className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/70 space-y-1">
+                            <span className="text-xs font-semibold text-emerald-800 block">{iq.label}</span>
+                            <span className="text-sm font-semibold text-zinc-950 block whitespace-pre-line">{ans}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
+              )}
+            </div>
+
+            <div className="p-4 bg-zinc-50 border-t border-zinc-200 flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+              >
+                Fechar Ficha
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // --- PORTAL DE AUTO-PRESENÇA DO ALUNO ---
+    function StudentSelfAttendanceView({ activeClass, classes, setActiveClassId, lessons, candidates, onSaveCandidate, showToast }) {
+      const [searchQuery, setSearchQuery] = useState('');
+      const [selectedCandidateId, setSelectedCandidateId] = useState('');
+      const [selectedLessonId, setSelectedLessonId] = useState('');
+      const [confirmedSuccess, setConfirmedSuccess] = useState(null);
+
+      const todayStr = getLocalTodayStr();
+
+      // Seleciona automaticamente a aula do dia (ou a próxima aula disponível)
+      useEffect(() => {
+        if (!lessons || lessons.length === 0) {
+          setSelectedLessonId('');
+          return;
+        }
+        const todayLesson = lessons.find(l => l.date === todayStr);
+        if (todayLesson) {
+          setSelectedLessonId(todayLesson.id);
+          return;
+        }
+        const pastOrToday = [...lessons].filter(l => !l.date || l.date <= todayStr);
+        if (pastOrToday.length > 0) {
+          setSelectedLessonId(pastOrToday[pastOrToday.length - 1].id);
+        } else {
+          setSelectedLessonId(lessons[0].id);
+        }
+      }, [lessons, todayStr]);
+
+      const matchingCandidates = useMemo(() => {
+        const term = searchQuery.trim().toLowerCase();
+        if (term.length < 2) return [];
+        const digitsTerm = term.replace(/\D/g, '');
+        return (candidates || []).filter(c => {
+          const name = getCandidateName(c).toLowerCase();
+          const phoneDigits = getCandidatePhone(c).replace(/\D/g, '');
+          const nameMatch = name.includes(term);
+          const phoneMatch = digitsTerm.length >= 4 && phoneDigits.includes(digitsTerm);
+          return nameMatch || phoneMatch;
+        });
+      }, [candidates, searchQuery]);
+
+      const selectedCandidate = useMemo(() => {
+        return (candidates || []).find(c => c.id === selectedCandidateId) || null;
+      }, [candidates, selectedCandidateId]);
+
+      const selectedLesson = useMemo(() => {
+        return (lessons || []).find(l => l.id === selectedLessonId) || null;
+      }, [lessons, selectedLessonId]);
+
+      const isFutureLesson = selectedLesson?.date && selectedLesson.date > todayStr;
+      const alreadyPresent = selectedCandidate && selectedLesson && selectedCandidate.attendance?.[selectedLesson.id] === true;
+
+      const handleConfirmPresence = async (e) => {
+        e.preventDefault();
+        if (!selectedCandidate || !selectedLesson) {
+          showToast('Selecione seu nome e a aula.', 'error');
+          return;
+        }
+        if (isFutureLesson) {
+          showToast('A presença só pode ser registrada no dia da aula.', 'error');
+          return;
+        }
+
+        const updatedAttendance = {
+          ...(selectedCandidate.attendance || {}),
+          [selectedLesson.id]: true
+        };
+
+        await onSaveCandidate({
+          ...selectedCandidate,
+          attendance: updatedAttendance
+        });
+
+        setConfirmedSuccess({
+          studentName: getCandidateName(selectedCandidate),
+          lessonNumber: selectedLesson.number,
+          lessonTitle: selectedLesson.title,
+          lessonDate: selectedLesson.date
+        });
+        showToast('Presença registrada com sucesso!');
+      };
+
+      return (
+        <div className="max-w-xl mx-auto">
+          <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
+            <div className="h-2 w-full bg-orange-600" />
+            <div className="p-6 sm:p-8 border-b border-zinc-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-100 text-orange-800">
+                  <Icon name="check-circle-2" className="w-3.5 h-3.5 text-orange-600" />
+                  <span>Check-in de Presença</span>
+                </span>
+                {classes && classes.length > 1 && (
+                  <select
+                    value={activeClass?.id || ''}
+                    onChange={(e) => {
+                      setActiveClassId(e.target.value);
+                      setSelectedCandidateId('');
+                      setConfirmedSuccess(null);
+                    }}
+                    className="bg-zinc-100 border border-zinc-200 rounded-lg px-2.5 py-1 text-xs font-semibold text-zinc-800 cursor-pointer"
+                  >
+                    {classes.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                )}
               </div>
+              <h1 className="text-2xl font-bold text-zinc-950">{activeClass?.name}</h1>
+              <p className="text-sm text-zinc-600">
+                Localize seu cadastro pelo nome ou WhatsApp e confirme sua presença na aula de hoje.
+              </p>
+            </div>
+
+            {confirmedSuccess ? (
+              <div className="p-8 text-center space-y-4">
+                <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+                  <Icon name="check-circle-2" className="w-9 h-9" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-xl font-bold text-zinc-950">Presença Confirmada!</h3>
+                  <p className="text-sm text-zinc-600">
+                    Aluno(a): <strong className="text-zinc-900">{confirmedSuccess.studentName}</strong>
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    Aula #{confirmedSuccess.lessonNumber} — {confirmedSuccess.lessonTitle}
+                    {confirmedSuccess.lessonDate ? ` (${confirmedSuccess.lessonDate.split('-').reverse().join('/')})` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmedSuccess(null);
+                    setSelectedCandidateId('');
+                    setSearchQuery('');
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold rounded-xl transition cursor-pointer"
+                >
+                  <Icon name="user-check" className="w-4 h-4" />
+                  <span>Registrar Presença de Outro Aluno</span>
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleConfirmPresence} className="p-6 sm:p-8 space-y-6">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-700 mb-1.5">
+                    1. Selecione a Aula
+                  </label>
+                  {(!lessons || lessons.length === 0) ? (
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                      Nenhuma aula cadastrada para esta turma no momento.
+                    </div>
+                  ) : (
+                    <select
+                      required
+                      value={selectedLessonId}
+                      onChange={(e) => setSelectedLessonId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-orange-600 cursor-pointer"
+                    >
+                      {lessons.map(l => {
+                        const dateFormatted = l.date ? l.date.split('-').reverse().join('/') : '';
+                        const isToday = l.date === todayStr;
+                        return (
+                          <option key={l.id} value={l.id}>
+                            Aula #{l.number}: {l.title} {dateFormatted ? `(${dateFormatted})` : ''} {isToday ? '— HOJE' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
+                  {isFutureLesson && (
+                    <p className="text-xs text-amber-700 font-medium mt-1.5 flex items-center gap-1.5">
+                      <Icon name="clock" className="w-3.5 h-3.5 shrink-0" />
+                      <span>Esta aula está agendada para uma data futura. A presença só é compilada no dia da aula.</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-700">
+                    2. Busque seu Nome ou WhatsApp
+                  </label>
+                  <div className="relative">
+                    <Icon name="search" className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setSelectedCandidateId('');
+                      }}
+                      placeholder="Digite seu nome completo ou telefone..."
+                      className="w-full pl-10 pr-4 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white transition"
+                    />
+                  </div>
+
+                  {searchQuery.trim().length >= 2 && (
+                    <div className="space-y-2 max-h-60 overflow-y-auto pt-1">
+                      {matchingCandidates.length === 0 ? (
+                        <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 text-center text-xs text-zinc-500">
+                          Nenhum aluno encontrado com "{searchQuery}" nesta turma.
+                        </div>
+                      ) : (
+                        matchingCandidates.map(cand => {
+                          const cName = getCandidateName(cand);
+                          const cPhone = getCandidatePhone(cand);
+                          const isSelected = selectedCandidateId === cand.id;
+                          const isAlreadyMarked = selectedLesson && cand.attendance?.[selectedLesson.id] === true;
+
+                          return (
+                            <div
+                              key={cand.id}
+                              onClick={() => setSelectedCandidateId(cand.id)}
+                              className={`p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-3 ${
+                                isSelected
+                                  ? 'bg-orange-50 border-orange-600 ring-1 ring-orange-600'
+                                  : 'bg-white border-zinc-200 hover:border-zinc-400'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                                  isSelected ? 'bg-orange-600 text-white' : 'bg-zinc-200 text-zinc-700'
+                                }`}>
+                                  {cName.slice(0, 2).toUpperCase()}
+                                </div>
+                                <div className="min-w-0">
+                                  <span className="font-bold text-sm text-zinc-950 block truncate">{cName}</span>
+                                  {cPhone && (
+                                    <span className="text-xs text-zinc-500 block">
+                                      WhatsApp: ••••-{cPhone.replace(/\D/g, '').slice(-4)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="shrink-0">
+                                {isAlreadyMarked ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                                    <Icon name="check" className="w-3 h-3" />
+                                    <span>Já presente</span>
+                                  </span>
+                                ) : isSelected ? (
+                                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-600 text-white">
+                                    Selecionado
+                                  </span>
+                                ) : (
+                                  <span className="text-xs font-semibold text-zinc-400">Selecionar</span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={!selectedCandidate || !selectedLesson || isFutureLesson || alreadyPresent}
+                  className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-700 disabled:bg-zinc-300 disabled:text-zinc-500 text-white font-bold rounded-xl text-sm transition shadow-sm cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                >
+                  <Icon name="check-circle-2" className="w-5 h-5" />
+                  <span>
+                    {alreadyPresent
+                      ? 'Presença Já Registrada Nesta Aula'
+                      : 'Confirmar Minha Presença'}
+                  </span>
+                </button>
+              </form>
             )}
           </div>
         </div>
@@ -2705,8 +2996,12 @@
     }
 
     // --- VISÃO DO PERFIL CURSO ---
-    function CursoView({ activeClass, lessons, candidates, saveLesson, removeLesson, saveCandidate, showToast, questions, candidatesAll, onOpenLightbox, saveClass }) {
+    function CursoView({ activeClass, lessons, candidates, saveLesson, removeLesson, saveCandidate, showToast, questions, candidatesAll, onOpenLightbox, saveClass, getStudentAttendanceUrl, copyStudentAttendanceLink, onOpenPublicStudentAttendance }) {
       const [cursoSubTab, setCursoSubTab] = useState('chamada');
+      const [showQrModal, setShowQrModal] = useState(false);
+
+      const attendanceUrl = getStudentAttendanceUrl ? getStudentAttendanceUrl(activeClass?.id) : '';
+      const qrImageUrl = attendanceUrl ? `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=12&data=${encodeURIComponent(attendanceUrl)}` : '';
 
       const markAllPresent = async (lessonId) => {
         for (const cand of candidates) {
@@ -2719,6 +3014,105 @@
 
       return (
         <div className="space-y-6">
+          {getStudentAttendanceUrl && (
+            <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:px-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 flex items-center justify-center shrink-0">
+                  <Icon name="qr-code" className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-orange-700">
+                      Link e QR Code de Presença do Aluno
+                    </span>
+                    <span className="text-[11px] font-semibold text-zinc-500">({activeClass?.name})</span>
+                  </div>
+                  <p className="text-xs text-zinc-600 truncate font-mono mt-0.5">
+                    {attendanceUrl}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => copyStudentAttendanceLink(activeClass?.id)}
+                  className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icon name="copy" className="w-3.5 h-3.5" />
+                  <span>Copiar Link</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowQrModal(true)}
+                  className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icon name="qr-code" className="w-3.5 h-3.5" />
+                  <span>Gerar QR Code</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {showQrModal && (
+            <div
+              onClick={() => setShowQrModal(false)}
+              className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 no-print"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center"
+              >
+                <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
+                  <div className="text-left">
+                    <h3 className="font-bold text-sm text-zinc-950">QR Code — Registro de Presença</h3>
+                    <p className="text-[11px] text-zinc-500">{activeClass?.name}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowQrModal(false)}
+                    className="p-1 text-zinc-400 hover:text-zinc-900 rounded-lg cursor-pointer"
+                  >
+                    <Icon name="x-circle" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl flex flex-col items-center justify-center space-y-2">
+                  <img
+                    src={qrImageUrl}
+                    alt="QR Code Presença"
+                    className="w-56 h-56 object-contain rounded-xl bg-white p-2 border border-zinc-200"
+                  />
+                  <span className="text-[11px] text-zinc-500">
+                    Aponte a câmera do celular para registrar presença na aula.
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyStudentAttendanceLink(activeClass?.id)}
+                    className="flex-1 py-2.5 px-3 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Icon name="copy" className="w-3.5 h-3.5" />
+                    <span>Copiar Link</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQrModal(false);
+                      onOpenPublicStudentAttendance();
+                    }}
+                    className="flex-1 py-2.5 px-3 bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Icon name="external-link" className="w-3.5 h-3.5" />
+                    <span>Abrir Página</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-zinc-200 pb-4 gap-3">
               <div>
@@ -2782,11 +3176,14 @@
                         {candidates.map(cand => {
                           const name = getCandidateName(cand);
                           const attStatus = cand.attendance?.[lesson.id];
-                          let statusLabel = 'Presente';
-                          let statusColor = 'bg-orange-600 text-white';
+                          const compiled = isLessonCompiled(lesson, cand);
+                          let statusLabel = compiled ? 'Presente' : 'Aguardando aula';
+                          let statusColor = compiled
+                            ? 'bg-orange-600 text-white'
+                            : 'bg-zinc-100 text-zinc-500 border border-zinc-200 hover:bg-zinc-200';
                           if (attStatus === false) {
                             statusLabel = 'Ausente';
-                            statusColor = 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200';
+                            statusColor = 'bg-red-100 text-red-700 hover:bg-red-200';
                           } else if (attStatus === 'justificado') {
                             statusLabel = 'Justificado';
                             statusColor = 'bg-amber-100 text-amber-800 hover:bg-amber-200';
@@ -2795,10 +3192,15 @@
                           const handleCycleAttendance = async () => {
                             const attendance = cand.attendance || {};
                             let nextVal;
-                            // Ciclo: Presente (true/undefined) -> Ausente (false) -> Justificado ('justificado') -> Presente (true)
-                            if (attStatus === true || attStatus === undefined) nextVal = false;
-                            else if (attStatus === false) nextVal = 'justificado';
-                            else nextVal = true;
+                            if (!compiled) {
+                              nextVal = true;
+                            } else if (attStatus === true || attStatus === undefined) {
+                              nextVal = false;
+                            } else if (attStatus === false) {
+                              nextVal = 'justificado';
+                            } else {
+                              nextVal = true;
+                            }
 
                             const updatedAttendance = { ...attendance, [lesson.id]: nextVal };
                             await saveCandidate({ ...cand, attendance: updatedAttendance });
@@ -2853,11 +3255,9 @@
                       candidates.map(cand => {
                         const name = getCandidateName(cand);
                         const phone = getCandidatePhone(cand);
-                        const totalL = lessons.length;
-                        const attendedC = lessons.filter(l => isLessonAttended(cand, l.id)).length;
-                        const pct = totalL > 0 ? Math.round((attendedC / totalL) * 100) : 0;
+                        const { totalLessons: totalL, totalCompiled, attendedCount: attendedC, percent: pct } = calculateAttendanceStats(cand, lessons);
                         const threshold = activeClass?.attendanceThreshold ?? 60;
-                        const isOk = pct >= threshold;
+                        const isOk = totalCompiled === 0 || pct >= threshold;
 
                         return (
                           <tr key={cand.id} className="hover:bg-zinc-50/80">
@@ -2870,7 +3270,9 @@
                               <WhatsAppButton phone={phone} candidateName={name} compact />
                             </td>
                             <td className="p-3.5 text-xs font-semibold text-zinc-800">
-                              {attendedC} de {totalL} aulas
+                              {totalCompiled === 0
+                                ? `Aguardando aulas (${totalL} agendadas)`
+                                : `${attendedC} de ${totalCompiled} aulas compiladas`}
                             </td>
                             <td className="p-3.5">
                               <div className="flex items-center gap-2">
@@ -2882,9 +3284,17 @@
                             </td>
                             <td className="p-3.5">
                               <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                                isOk ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                                totalCompiled === 0
+                                  ? 'bg-zinc-100 text-zinc-700'
+                                  : isOk
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-red-100 text-red-800'
                               }`}>
-                                {isOk ? 'Apto (Acima do mínimo)' : 'Abaixo do Mínimo'}
+                                {totalCompiled === 0
+                                  ? '100% Inicial (Aulas não iniciadas)'
+                                  : isOk
+                                    ? 'Apto (Acima do mínimo)'
+                                    : 'Abaixo do Mínimo'}
                               </span>
                             </td>
                           </tr>
@@ -2905,7 +3315,7 @@
       isAdminRole, isOrganizerRole, adminTab, setAdminTab, activeClass, classes, setActiveClassId, saveClass, removeClass,
       questions, saveQuestion, reorderQuestions, removeQuestion, lessons, saveLesson, removeLesson, interviewQuestions, saveInterviewQuestion,
       reorderInterviewQuestions, removeInterviewQuestion, candidates, saveCandidate, removeCandidate, users, interviewers, saveUser, 
-      removeUser, showToast, getSelfRegUrl, copySelfRegLink, onOpenPublicSelfReg, onOpenLightbox,
+      removeUser, showToast, getSelfRegUrl, copySelfRegLink, getStudentAttendanceUrl, copyStudentAttendanceLink, onOpenPublicSelfReg, onOpenPublicStudentAttendance, onOpenLightbox,
       currentCalendarDate, setCurrentCalendarDate, formConfig, saveFormConfig
     }) {
       const [coupleFilter, setCoupleFilter] = useState('todos');
@@ -2918,6 +3328,7 @@
       const [dashboardSubTab, setDashboardSubTab] = useState('inscricoes');
       const [formsSubTab, setFormsSubTab] = useState('inscricao');
       const [candidateToDelete, setCandidateToDelete] = useState(null);
+      const [showAttendanceQrModal, setShowAttendanceQrModal] = useState(false);
 
       useEffect(() => {
         if (isOrganizerRole && adminTab === 'dashboard') {
@@ -2947,21 +3358,17 @@
       const stats = useMemo(() => {
         const total = candidates.length;
         const approved = candidates.filter(c => {
-          const totalL = lessons.length;
-          const attC = lessons.filter(l => isLessonAttended(c, l.id)).length;
-          const pct = totalL > 0 ? Math.round((attC / totalL) * 100) : 0;
+          const { totalCompiled, percent: pct } = calculateAttendanceStats(c, lessons);
           const thresh = activeClass?.attendanceThreshold ?? 60;
-          const isLow = totalL > 0 && pct < thresh;
+          const isLow = totalCompiled > 0 && pct < thresh;
           const evalFinal = isLow && !c.attendanceJustified ? 'Reprovado por Falta' : (c.evaluation || '');
           return evalFinal.startsWith('Aprovado');
         }).length;
 
         const reproved = candidates.filter(c => {
-          const totalL = lessons.length;
-          const attC = lessons.filter(l => isLessonAttended(c, l.id)).length;
-          const pct = totalL > 0 ? Math.round((attC / totalL) * 100) : 0;
+          const { totalCompiled, percent: pct } = calculateAttendanceStats(c, lessons);
           const thresh = activeClass?.attendanceThreshold ?? 60;
-          const isLow = totalL > 0 && pct < thresh;
+          const isLow = totalCompiled > 0 && pct < thresh;
           const evalFinal = isLow && !c.attendanceJustified ? 'Reprovado por Falta' : (c.evaluation || '');
           return evalFinal.startsWith('Reprovado');
         }).length;
@@ -2986,11 +3393,9 @@
           if (coupleFilter === 'individuais' && c.isCouple) return false;
           if (interviewerFilter !== 'todos' && c.interviewerId !== interviewerFilter) return false;
 
-          const totalL = lessons.length;
-          const attC = lessons.filter(l => isLessonAttended(c, l.id)).length;
-          const pct = totalL > 0 ? Math.round((attC / totalL) * 100) : 0;
+          const { totalCompiled, percent: pct } = calculateAttendanceStats(c, lessons);
           const thresh = activeClass?.attendanceThreshold ?? 60;
-          const isLow = totalL > 0 && pct < thresh;
+          const isLow = totalCompiled > 0 && pct < thresh;
           const evalFinal = isLow && !c.attendanceJustified ? 'Reprovado por Falta' : (c.evaluation || '');
 
           if (statusFilter !== 'todos') {
@@ -3234,11 +3639,9 @@
                               const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
                               const spouse = cand.spouseId ? candidates.find(s => s.id === cand.spouseId) : null;
                               
-                              const totalL = lessons.length;
-                              const attC = lessons.filter(l => isLessonAttended(cand, l.id)).length;
-                              const pct = totalL > 0 ? Math.round((attC / totalL) * 100) : 0;
+                              const { totalCompiled, percent: pct } = calculateAttendanceStats(cand, lessons);
                               const thresh = activeClass?.attendanceThreshold ?? 60;
-                              const isLow = totalL > 0 && pct < thresh;
+                              const isLow = totalCompiled > 0 && pct < thresh;
                               const evalFinal = isLow && !cand.attendanceJustified ? 'Reprovado por Falta' : (cand.evaluation || 'Aguardando Entrevista');
 
                               return (
@@ -3524,11 +3927,9 @@
                           const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
                           const spouse = cand.spouseId ? candidates.find(s => s.id === cand.spouseId) : null;
                           
-                          const totalL = lessons.length;
-                          const attC = lessons.filter(l => cand.attendance?.[l.id] === true || cand.attendance?.[l.id] === 'justificado').length;
-                          const pct = totalL > 0 ? Math.round((attC / totalL) * 100) : 0;
+                          const { totalCompiled, percent: pct } = calculateAttendanceStats(cand, lessons);
                           const thresh = activeClass?.attendanceThreshold ?? 60;
-                          const isLow = totalL > 0 && pct < thresh;
+                          const isLow = totalCompiled > 0 && pct < thresh;
                           const evalFinal = isLow && !cand.attendanceJustified ? 'Reprovado por Falta' : (cand.evaluation || 'Aguardando Entrevista');
 
                           return (
@@ -3729,6 +4130,105 @@
 
           {adminTab === 'aulas' && (
             <div className="space-y-6">
+              {getStudentAttendanceUrl && (
+                <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:px-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 flex items-center justify-center shrink-0">
+                      <Icon name="qr-code" className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-orange-700">
+                          Link e QR Code de Presença do Aluno
+                        </span>
+                        <span className="text-[11px] font-semibold text-zinc-500">({activeClass?.name})</span>
+                      </div>
+                      <p className="text-xs text-zinc-600 truncate font-mono mt-0.5">
+                        {getStudentAttendanceUrl(activeClass?.id)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => copyStudentAttendanceLink(activeClass?.id)}
+                      className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Icon name="copy" className="w-3.5 h-3.5" />
+                      <span>Copiar Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAttendanceQrModal(true)}
+                      className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Icon name="qr-code" className="w-3.5 h-3.5" />
+                      <span>Gerar QR Code</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {showAttendanceQrModal && getStudentAttendanceUrl && (
+                <div
+                  onClick={() => setShowAttendanceQrModal(false)}
+                  className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 no-print"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center"
+                  >
+                    <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
+                      <div className="text-left">
+                        <h3 className="font-bold text-sm text-zinc-950">QR Code — Registro de Presença</h3>
+                        <p className="text-[11px] text-zinc-500">{activeClass?.name}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAttendanceQrModal(false)}
+                        className="p-1 text-zinc-400 hover:text-zinc-900 rounded-lg cursor-pointer"
+                      >
+                        <Icon name="x-circle" className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl flex flex-col items-center justify-center space-y-2">
+                      <img
+                        src={`https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=12&data=${encodeURIComponent(getStudentAttendanceUrl(activeClass?.id))}`}
+                        alt="QR Code Presença"
+                        className="w-56 h-56 object-contain rounded-xl bg-white p-2 border border-zinc-200"
+                      />
+                      <span className="text-[11px] text-zinc-500">
+                        Aponte a câmera do celular para registrar presença na aula.
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copyStudentAttendanceLink(activeClass?.id)}
+                        className="flex-1 py-2.5 px-3 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Icon name="copy" className="w-3.5 h-3.5" />
+                        <span>Copiar Link</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAttendanceQrModal(false);
+                          onOpenPublicStudentAttendance();
+                        }}
+                        className="flex-1 py-2.5 px-3 bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Icon name="external-link" className="w-3.5 h-3.5" />
+                        <span>Abrir Página</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Card de Configuração de Frequência Mínima */}
               <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
                 <div className="flex items-center justify-between border-b border-zinc-200 pb-4">
@@ -5346,6 +5846,15 @@
                 <Icon name="calendar" className="w-4 h-4" />
                 <span>Meu Calendário</span>
               </button>
+              <button
+                onClick={() => setActiveSubTab('relatorios')}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                  activeSubTab === 'relatorios' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-100'
+                }`}
+              >
+                <Icon name="printer" className="w-4 h-4" />
+                <span>Meus Relatórios</span>
+              </button>
             </div>
 
             <button
@@ -5823,6 +6332,20 @@
                 </div>
               </div>
             </div>
+          )}
+
+          {activeSubTab === 'relatorios' && (
+            <AdminReportsTab
+              activeClass={activeClass}
+              candidates={candidates}
+              interviewers={interviewers}
+              questions={questions}
+              interviewQuestions={interviewQuestions}
+              showToast={showToast}
+              saveCandidate={saveCandidate}
+              lockedInterviewerId={currentUser.id}
+              lockedInterviewerName={currentUser.name}
+            />
           )}
 
           {/* Modal para Puxar Entrevista */}
@@ -6409,23 +6932,39 @@
     }
 
     // --- ABA DE RELATÓRIOS OFICIAL ---
-    function AdminReportsTab({ activeClass, candidates, interviewers, questions, interviewQuestions, showToast: parentShowToast, saveCandidate }) {
+    function AdminReportsTab({ activeClass, candidates, interviewers, questions, interviewQuestions, showToast: parentShowToast, saveCandidate, lockedInterviewerId = null, lockedInterviewerName = '' }) {
       const showToast = parentShowToast || ((msg, type) => { console.log(`[Toast ${type || 'success'}]: ${msg}`); });
       const [reportType, setReportType] = useState('geral');
-      const [filterInt, setFilterInt] = useState('todos');
+      const [filterInt, setFilterInt] = useState(lockedInterviewerId || 'todos');
       const [candidateAiSummaries, setCandidateAiSummaries] = useState({});
       const [isGeneratingSummaries, setIsGeneratingSummaries] = useState(false);
+
+      useEffect(() => {
+        if (lockedInterviewerId) {
+          setFilterInt(lockedInterviewerId);
+        }
+      }, [lockedInterviewerId]);
+
+      const effectiveFilterInt = lockedInterviewerId || filterInt;
 
       // Chave da API integrada diretamente no código conforme solicitado
       const OPENAI_API_KEY = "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";
 
       const filteredList = useMemo(() => {
         let list = candidates || [];
+        if (effectiveFilterInt !== 'todos') {
+          list = list.filter(c => c.interviewerId === effectiveFilterInt);
+        }
+
+        if (reportType === 'todos_atribuidos') {
+          return list;
+        }
+        if (reportType === 'pendentes') {
+          return list.filter(c => c.interviewStatus !== 'concluida' || !c.evaluation || c.evaluation === 'Aguardando Entrevista');
+        }
+
         list = list.filter(c => c.interviewStatus === 'concluida' && c.evaluation && c.evaluation !== 'Aguardando Entrevista');
 
-        if (filterInt !== 'todos') {
-          list = list.filter(c => c.interviewerId === filterInt);
-        }
         if (reportType === 'aprovados') {
           list = list.filter(c => (c.evaluation || '').startsWith('Aprovado'));
         } else if (reportType === 'reprovados') {
@@ -6434,21 +6973,20 @@
           list = list.filter(c => (c.evaluation || '').startsWith('Aprovado'));
         }
         return list;
-      }, [candidates, reportType, filterInt]);
+      }, [candidates, reportType, effectiveFilterInt]);
 
       const generateAllSummaries = async () => {
-        if (!filteredList || filteredList.length === 0) {
-          showToast('Nenhuma entrevista na lista para gerar resumos.', 'error');
+        if (filteredList.length === 0) {
+          showToast('Nenhum candidato na lista atual para gerar resumo.', 'error');
           return;
         }
-
         setIsGeneratingSummaries(true);
         let successCount = 0;
         const newSummaries = { ...candidateAiSummaries };
 
         for (const c of filteredList) {
           const candName = getCandidateName(c);
-          const evalResult = c.evaluation || 'Aprovado';
+          const evalResult = c.evaluation || 'Aguardando Entrevista';
           const notesText = c.notes || '';
           
           const interviewDetails = Object.entries(c.interviewAnswers || {}).map(([qId, val]) => {
@@ -6547,32 +7085,32 @@ Observações: ${notesText || 'Nenhuma'}`;
               doc.setFont('helvetica', 'bold');
               doc.setFontSize(11);
               doc.setTextColor(15, 23, 42);
-              const titleText = reportType === 'aprovados_enumerada' ? 'LISTA DE APROVADOS ENUMERADA' : 'RELATÓRIO DE ENTREVISTAS CONCLUÍDAS';
+              const titleText = reportType === 'aprovados_enumerada'
+                ? 'LISTA DE APROVADOS ENUMERADA'
+                : lockedInterviewerId
+                  ? 'RELATÓRIO INDIVIDUAL DO ENTREVISTADOR'
+                  : 'RELATÓRIO DE ENTREVISTAS CONCLUÍDAS';
               doc.text(titleText, 58, 14);
 
-              const selectedIntObj = interviewers.find(i => i.id === filterInt);
-              const intLabel = selectedIntObj ? selectedIntObj.name : 'Todos os Entrevistadores';
+              const selectedIntObj = interviewers.find(i => i.id === effectiveFilterInt);
+              const intLabel = selectedIntObj ? selectedIntObj.name : (lockedInterviewerName || 'Todos os Entrevistadores');
 
               doc.setFont('helvetica', 'normal');
               doc.setFontSize(8.5);
               doc.setTextColor(82, 82, 91);
-              doc.text(`Turma: ${activeClass?.name || 'Geral'}    Filtro: ${intLabel}`, 58, 20);
-
-              doc.setDrawColor(226, 232, 240);
-              doc.setLineWidth(0.3);
-              doc.line(14, 26, pageWidth - 14, 26);
+              doc.text(`Turma: ${activeClass?.name || 'Geral'}    Entrevistador: ${intLabel}`, 58, 20);
 
               if (reportType === 'aprovados_enumerada') {
-                const tableRows = filteredList.map((c, index) => {
-                  const name = getCandidateFullName(c);
-                  return [`${index + 1}.`, name];
-                });
+                const enumRows = filteredList.map((c, index) => [
+                  String(index + 1),
+                  getCandidateFullName(c)
+                ]);
 
                 doc.autoTable({
                   startY: 32,
                   margin: { left: 14, right: 14, bottom: 20 },
-                  head: [['Nº', 'NOME COMPLETO DO APROVADO']],
-                  body: tableRows.length > 0 ? tableRows : [['-', 'Nenhum candidato aprovado encontrado.']],
+                  head: [['Nº', 'CANDIDATO APROVADO']],
+                  body: enumRows.length > 0 ? enumRows : [['-', 'Nenhum candidato aprovado encontrado.']],
                   theme: 'grid',
                   styles: {
                     font: 'helvetica',
@@ -6673,9 +7211,15 @@ Observações: ${notesText || 'Nenhuma'}`;
           <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-5">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-200 pb-5">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 block">Painel Executivo de Relatórios de Entrevistas</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 block">
+                  {lockedInterviewerId ? 'Relatório dos Seus Entrevistados' : 'Painel Executivo de Relatórios de Entrevistas'}
+                </span>
                 <h2 className="text-xl font-bold text-zinc-950 mt-0.5">{activeClass?.name}</h2>
-                <p className="text-xs text-zinc-500 mt-0.5">Exibindo entrevistas concluídas e listas oficiais integradas com OpenAI GPT.</p>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  {lockedInterviewerId
+                    ? `Exibindo os candidatos atribuídos e entrevistados por ${lockedInterviewerName || 'você'}.`
+                    : 'Exibindo entrevistas concluídas e listas oficiais integradas com OpenAI GPT.'}
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -6702,33 +7246,41 @@ Observações: ${notesText || 'Nenhuma'}`;
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div className={lockedInterviewerId ? 'sm:col-span-2' : ''}>
                 <label className="block text-xs font-semibold text-zinc-600 mb-1">Tipo de Relatório</label>
                 <select
                   value={reportType}
                   onChange={(e) => setReportType(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 cursor-pointer"
                 >
-                  <option value="geral">Relatório Geral de Entrevistas Concluídas</option>
+                  <option value="geral">Entrevistas Concluídas (Geral)</option>
+                  {lockedInterviewerId && (
+                    <option value="todos_atribuidos">Todos os Meus Candidatos Atribuídos (Concluídas e Pendentes)</option>
+                  )}
+                  {lockedInterviewerId && (
+                    <option value="pendentes">Somente Entrevistas Pendentes</option>
+                  )}
                   <option value="aprovados">Somente Aprovados (Detalhado)</option>
                   <option value="aprovados_enumerada">Lista de Aprovados Enumerada (Simples)</option>
                   <option value="reprovados">Somente Reprovados</option>
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-zinc-600 mb-1">Filtrar por Entrevistador</label>
-                <select
-                  value={filterInt}
-                  onChange={(e) => setFilterInt(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 cursor-pointer"
-                >
-                  <option value="todos">Todos os Entrevistadores</option>
-                  {interviewers.map(int => (
-                    <option key={int.id} value={int.id}>{int.name}</option>
-                  ))}
-                </select>
-              </div>
+              {!lockedInterviewerId && (
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-600 mb-1">Filtrar por Entrevistador</label>
+                  <select
+                    value={filterInt}
+                    onChange={(e) => setFilterInt(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 cursor-pointer"
+                  >
+                    <option value="todos">Todos os Entrevistadores</option>
+                    {interviewers.map(int => (
+                      <option key={int.id} value={int.id}>{int.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="overflow-x-auto pt-2">
