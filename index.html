@@ -2813,9 +2813,11 @@
 
     // --- PORTAL DE AUTO-PRESENÇA DO ALUNO ---
     function StudentSelfAttendanceView({ activeClass, classes, setActiveClassId, lessons, candidates, onSaveCandidate, showToast }) {
+      const [portalMode, setPortalMode] = useState('presenca'); // 'presenca' | 'justificativa'
       const [searchQuery, setSearchQuery] = useState('');
       const [selectedCandidateId, setSelectedCandidateId] = useState('');
       const [selectedLessonId, setSelectedLessonId] = useState('');
+      const [justificationReason, setJustificationReason] = useState('');
       const [confirmedSuccess, setConfirmedSuccess] = useState(null);
 
       const todayStr = getLocalTodayStr();
@@ -2862,6 +2864,12 @@
 
       const isFutureLesson = selectedLesson?.date && selectedLesson.date > todayStr;
       const alreadyPresent = selectedCandidate && selectedLesson && selectedCandidate.attendance?.[selectedLesson.id] === true;
+      const existingJustification = selectedCandidate && selectedLesson ? selectedCandidate.absenceJustifications?.[selectedLesson.id] : null;
+      const alreadyJustified = selectedCandidate && selectedLesson && (
+        selectedCandidate.attendance?.[selectedLesson.id] === 'justificado' ||
+        existingJustification?.status === 'pendente' ||
+        existingJustification?.status === 'aceita'
+      );
 
       const handleConfirmPresence = async (e) => {
         e.preventDefault();
@@ -2869,6 +2877,44 @@
           showToast('Selecione seu nome e a aula.', 'error');
           return;
         }
+
+        if (portalMode === 'justificativa') {
+          if (!justificationReason.trim()) {
+            showToast('Descreva o motivo da justificativa da falta.', 'error');
+            return;
+          }
+
+          const updatedJustifications = {
+            ...(selectedCandidate.absenceJustifications || {}),
+            [selectedLesson.id]: {
+              lessonId: selectedLesson.id,
+              lessonNumber: selectedLesson.number,
+              lessonTitle: selectedLesson.title,
+              lessonDate: selectedLesson.date || '',
+              reason: justificationReason.trim(),
+              status: 'pendente',
+              submittedAt: new Date().toISOString()
+            }
+          };
+
+          await onSaveCandidate({
+            ...selectedCandidate,
+            absenceJustifications: updatedJustifications
+          });
+
+          setConfirmedSuccess({
+            mode: 'justificativa',
+            studentName: getCandidateName(selectedCandidate),
+            lessonNumber: selectedLesson.number,
+            lessonTitle: selectedLesson.title,
+            lessonDate: selectedLesson.date,
+            reason: justificationReason.trim()
+          });
+          setJustificationReason('');
+          showToast('Justificativa enviada para análise da coordenação!');
+          return;
+        }
+
         if (isFutureLesson) {
           showToast('A presença só pode ser registrada no dia da aula.', 'error');
           return;
@@ -2885,6 +2931,7 @@
         });
 
         setConfirmedSuccess({
+          mode: 'presenca',
           studentName: getCandidateName(selectedCandidate),
           lessonNumber: selectedLesson.number,
           lessonTitle: selectedLesson.title,
@@ -2896,12 +2943,16 @@
       return (
         <div className="max-w-xl mx-auto">
           <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
-            <div className="h-2 w-full bg-orange-600" />
-            <div className="p-6 sm:p-8 border-b border-zinc-200 space-y-2">
+            <div className={`h-2 w-full ${portalMode === 'justificativa' ? 'bg-amber-500' : 'bg-orange-600'}`} />
+            <div className="p-6 sm:p-8 border-b border-zinc-200 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-100 text-orange-800">
-                  <Icon name="check-circle-2" className="w-3.5 h-3.5 text-orange-600" />
-                  <span>Check-in de Presença</span>
+                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                  portalMode === 'justificativa'
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-orange-100 text-orange-800'
+                }`}>
+                  <Icon name={portalMode === 'justificativa' ? 'file-warning' : 'check-circle-2'} className="w-3.5 h-3.5" />
+                  <span>{portalMode === 'justificativa' ? 'Justificativa de Falta' : 'Check-in de Presença'}</span>
                 </span>
                 {classes && classes.length > 1 && (
                   <select
@@ -2921,17 +2972,61 @@
               </div>
               <h1 className="text-2xl font-bold text-zinc-950">{activeClass?.name}</h1>
               <p className="text-sm text-zinc-600">
-                Localize seu cadastro pelo nome ou WhatsApp e confirme sua presença na aula de hoje.
+                {portalMode === 'justificativa'
+                  ? 'Localize seu cadastro, selecione a aula e envie sua justificativa de ausência para análise.'
+                  : 'Localize seu cadastro pelo nome ou WhatsApp e confirme sua presença na aula de hoje.'}
               </p>
+
+              {/* Seletor de Modo: Registrar Presença vs Justificar Falta */}
+              <div className="grid grid-cols-2 gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPortalMode('presenca');
+                    setConfirmedSuccess(null);
+                  }}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
+                    portalMode === 'presenca'
+                      ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
+                      : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                  }`}
+                >
+                  <Icon name="check-circle-2" className="w-4 h-4" />
+                  <span>Registrar Presença</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPortalMode('justificativa');
+                    setConfirmedSuccess(null);
+                  }}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
+                    portalMode === 'justificativa'
+                      ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                      : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                  }`}
+                >
+                  <Icon name="file-text" className="w-4 h-4" />
+                  <span>Justificar Falta</span>
+                </button>
+              </div>
             </div>
 
             {confirmedSuccess ? (
               <div className="p-8 text-center space-y-4">
-                <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
-                  <Icon name="check-circle-2" className="w-9 h-9" />
+                <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto ${
+                  confirmedSuccess.mode === 'justificativa'
+                    ? 'bg-amber-100 text-amber-600'
+                    : 'bg-emerald-100 text-emerald-600'
+                }`}>
+                  <Icon name={confirmedSuccess.mode === 'justificativa' ? 'clock' : 'check-circle-2'} className="w-9 h-9" />
                 </div>
-                <div className="space-y-1">
-                  <h3 className="text-xl font-bold text-zinc-950">Presença Confirmada!</h3>
+                <div className="space-y-1.5">
+                  <h3 className="text-xl font-bold text-zinc-950">
+                    {confirmedSuccess.mode === 'justificativa'
+                      ? 'Justificativa Enviada!'
+                      : 'Presença Confirmada!'}
+                  </h3>
                   <p className="text-sm text-zinc-600">
                     Aluno(a): <strong className="text-zinc-900">{confirmedSuccess.studentName}</strong>
                   </p>
@@ -2939,6 +3034,11 @@
                     Aula #{confirmedSuccess.lessonNumber} — {confirmedSuccess.lessonTitle}
                     {confirmedSuccess.lessonDate ? ` (${confirmedSuccess.lessonDate.split('-').reverse().join('/')})` : ''}
                   </p>
+                  {confirmedSuccess.mode === 'justificativa' && (
+                    <div className="mt-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 max-w-md mx-auto">
+                      Sua justificativa foi encaminhada para o administrador. Caso seja aceita, a ausência não será contabilizada como falta.
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -2946,11 +3046,12 @@
                     setConfirmedSuccess(null);
                     setSelectedCandidateId('');
                     setSearchQuery('');
+                    setJustificationReason('');
                   }}
                   className="inline-flex items-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold rounded-xl transition cursor-pointer"
                 >
                   <Icon name="user-check" className="w-4 h-4" />
-                  <span>Registrar Presença de Outro Aluno</span>
+                  <span>Novo Registro</span>
                 </button>
               </div>
             ) : (
@@ -2981,7 +3082,7 @@
                       })}
                     </select>
                   )}
-                  {isFutureLesson && (
+                  {portalMode === 'presenca' && isFutureLesson && (
                     <p className="text-xs text-amber-700 font-medium mt-1.5 flex items-center gap-1.5">
                       <Icon name="clock" className="w-3.5 h-3.5 shrink-0" />
                       <span>Esta aula está agendada para uma data futura. A presença só é compilada no dia da aula.</span>
@@ -3019,6 +3120,12 @@
                           const cPhone = getCandidatePhone(cand);
                           const isSelected = selectedCandidateId === cand.id;
                           const isAlreadyMarked = selectedLesson && cand.attendance?.[selectedLesson.id] === true;
+                          const candJust = selectedLesson ? cand.absenceJustifications?.[selectedLesson.id] : null;
+                          const isJustifiedBadge = selectedLesson && (
+                            cand.attendance?.[selectedLesson.id] === 'justificado' ||
+                            candJust?.status === 'aceita'
+                          );
+                          const isPendingJustBadge = candJust?.status === 'pendente';
 
                           return (
                             <div
@@ -3052,6 +3159,16 @@
                                     <Icon name="check" className="w-3 h-3" />
                                     <span>Já presente</span>
                                   </span>
+                                ) : isJustifiedBadge ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                                    <Icon name="check" className="w-3 h-3" />
+                                    <span>Falta Justificada</span>
+                                  </span>
+                                ) : isPendingJustBadge ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
+                                    <Icon name="clock" className="w-3 h-3" />
+                                    <span>Em Análise</span>
+                                  </span>
                                 ) : isSelected ? (
                                   <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-600 text-white">
                                     Selecionado
@@ -3068,16 +3185,53 @@
                   )}
                 </div>
 
+                {portalMode === 'justificativa' && selectedCandidate && (
+                  <div className="space-y-2">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-zinc-700">
+                      3. Motivo da Justificativa <span className="text-red-600">*</span>
+                    </label>
+                    {existingJustification?.status === 'recusada' && (
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+                        Uma justificativa anterior para esta aula foi recusada. Você pode enviar uma nova justificativa detalhada abaixo.
+                      </div>
+                    )}
+                    <textarea
+                      rows={3}
+                      required
+                      value={justificationReason}
+                      onChange={(e) => setJustificationReason(e.target.value)}
+                      placeholder="Explique detalhadamente o motivo da sua ausência nesta aula (ex: trabalho, saúde, viagem)..."
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:bg-white transition"
+                    />
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={!selectedCandidate || !selectedLesson || isFutureLesson || alreadyPresent}
-                  className="w-full py-3 px-4 bg-orange-600 hover:bg-orange-700 disabled:bg-zinc-300 disabled:text-zinc-500 text-white font-bold rounded-xl text-sm transition shadow-sm cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  disabled={
+                    !selectedCandidate ||
+                    !selectedLesson ||
+                    (portalMode === 'presenca' ? (isFutureLesson || alreadyPresent) : (alreadyPresent || alreadyJustified))
+                  }
+                  className={`w-full py-3 px-4 disabled:bg-zinc-300 disabled:text-zinc-500 text-white font-bold rounded-xl text-sm transition shadow-sm cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2 ${
+                    portalMode === 'justificativa'
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-orange-600 hover:bg-orange-700'
+                  }`}
                 >
-                  <Icon name="check-circle-2" className="w-5 h-5" />
+                  <Icon name={portalMode === 'justificativa' ? 'send' : 'check-circle-2'} className="w-5 h-5" />
                   <span>
-                    {alreadyPresent
-                      ? 'Presença Já Registrada Nesta Aula'
-                      : 'Confirmar Minha Presença'}
+                    {portalMode === 'justificativa'
+                      ? alreadyPresent
+                        ? 'Você Já Registrou Presença Nesta Aula'
+                        : existingJustification?.status === 'pendente'
+                          ? 'Justificativa já Enviada (Aguardando Aprovação)'
+                          : alreadyJustified
+                            ? 'Falta Já Justificada Nesta Aula'
+                            : 'Enviar Justificativa de Falta'
+                      : alreadyPresent
+                        ? 'Presença Já Registrada Nesta Aula'
+                        : 'Confirmar Minha Presença'}
                   </span>
                 </button>
               </form>
@@ -3280,15 +3434,6 @@
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => openEditLessonModal(lesson)}
-                            className="px-3 py-1.5 bg-white border border-zinc-300 hover:bg-zinc-100 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer flex items-center gap-1.5"
-                            title="Editar aula"
-                          >
-                            <Icon name="edit-2" className="w-3.5 h-3.5" />
-                            <span>Editar Aula</span>
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => markAllPresent(lesson.id)}
                             className="px-3 py-1.5 bg-orange-100 hover:bg-orange-200 text-orange-900 text-xs font-bold rounded-lg transition cursor-pointer"
                           >
@@ -3368,13 +3513,12 @@
                       <th className="p-3.5">WhatsApp</th>
                       <th className="p-3.5">Presenças / Total</th>
                       <th className="p-3.5">Frequência</th>
-                      <th className="p-3.5">Status Mínimo ({activeClass?.attendanceThreshold ?? 60}%)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200">
                     {candidates.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-zinc-500 text-xs">Nenhum aluno inscrito encontrado.</td>
+                        <td colSpan={4} className="p-8 text-center text-zinc-500 text-xs">Nenhum aluno inscrito encontrado.</td>
                       </tr>
                     ) : (
                       candidates.map(cand => {
@@ -3406,21 +3550,6 @@
                                   <div className={`h-full rounded-full ${isOk ? 'bg-emerald-600' : 'bg-red-600'}`} style={{ width: `${pct}%` }} />
                                 </div>
                               </div>
-                            </td>
-                            <td className="p-3.5">
-                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                                totalCompiled === 0
-                                  ? 'bg-zinc-100 text-zinc-700'
-                                  : isOk
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-red-100 text-red-800'
-                              }`}>
-                                {totalCompiled === 0
-                                  ? '100% Inicial (Aulas não iniciadas)'
-                                  : isOk
-                                    ? 'Apto (Acima do mínimo)'
-                                    : 'Abaixo do Mínimo'}
-                              </span>
                             </td>
                           </tr>
                         );
@@ -4370,6 +4499,176 @@
                 </div>
               )}
 
+              {/* Painel de Justificativas de Falta Enviadas pelos Alunos */}
+              {(() => {
+                const allJustifications = [];
+                (candidates || []).forEach(cand => {
+                  const jMap = cand.absenceJustifications || {};
+                  Object.entries(jMap).forEach(([lId, jData]) => {
+                    if (!jData || !jData.reason) return;
+                    const lessonObj = lessons.find(l => l.id === lId);
+                    allJustifications.push({
+                      cand,
+                      lessonId: lId,
+                      lessonNumber: jData.lessonNumber || lessonObj?.number || '?',
+                      lessonTitle: jData.lessonTitle || lessonObj?.title || 'Aula',
+                      lessonDate: jData.lessonDate || lessonObj?.date || '',
+                      reason: jData.reason,
+                      status: jData.status || 'pendente',
+                      submittedAt: jData.submittedAt || ''
+                    });
+                  });
+                });
+                allJustifications.sort((a, b) => {
+                  if (a.status === 'pendente' && b.status !== 'pendente') return -1;
+                  if (a.status !== 'pendente' && b.status === 'pendente') return 1;
+                  return (b.submittedAt || '').localeCompare(a.submittedAt || '');
+                });
+                const pendingCount = allJustifications.filter(j => j.status === 'pendente').length;
+
+                const handleReviewJustification = async (item, decision) => {
+                  const { cand, lessonId } = item;
+                  const updatedJustifications = {
+                    ...(cand.absenceJustifications || {}),
+                    [lessonId]: {
+                      ...(cand.absenceJustifications?.[lessonId] || {}),
+                      status: decision,
+                      reviewedAt: new Date().toISOString()
+                    }
+                  };
+                  const updatedAttendance = { ...(cand.attendance || {}) };
+                  if (decision === 'aceita') {
+                    // Ao aceitar, marca como 'justificado', o que não contabiliza como falta
+                    updatedAttendance[lessonId] = 'justificado';
+                  } else if (decision === 'recusada') {
+                    // Ao recusar, contabiliza como falta (false) se ainda não estava marcado como presente
+                    if (updatedAttendance[lessonId] !== true) {
+                      updatedAttendance[lessonId] = false;
+                    }
+                  }
+
+                  await saveCandidate({
+                    ...cand,
+                    attendance: updatedAttendance,
+                    absenceJustifications: updatedJustifications
+                  });
+
+                  showToast(
+                    decision === 'aceita'
+                      ? `Justificativa de ${getCandidateName(cand)} aceita! Não será contada como falta.`
+                      : `Justificativa de ${getCandidateName(cand)} recusada.`
+                  );
+                };
+
+                return (
+                  <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200 pb-4">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                          <Icon name="file-warning" className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="font-bold text-base text-zinc-950">Justificativas de Falta ({allJustifications.length})</h3>
+                            {pendingCount > 0 && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                {pendingCount} {pendingCount === 1 ? 'pendente' : 'pendentes'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-500">
+                            Analise as justificativas enviadas pelos alunos. Ao aceitar, a ausência é abonada e não conta como falta.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {allJustifications.length === 0 ? (
+                      <p className="text-xs text-zinc-500 text-center py-6 bg-zinc-50 rounded-xl border border-dashed border-zinc-200">
+                        Nenhuma justificativa de falta enviada pelos alunos nesta turma até o momento.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {allJustifications.map((item, idx) => {
+                          const cName = getCandidateName(item.cand);
+                          const cPhone = getCandidatePhone(item.cand);
+                          const isPending = item.status === 'pendente';
+                          const isAccepted = item.status === 'aceita';
+
+                          return (
+                            <div
+                              key={`${item.cand.id}-${item.lessonId}-${idx}`}
+                              className={`p-4 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                                isPending
+                                  ? 'bg-amber-50/50 border-amber-200'
+                                  : isAccepted
+                                    ? 'bg-emerald-50/40 border-emerald-200'
+                                    : 'bg-red-50/40 border-red-200'
+                              }`}
+                            >
+                              <div className="space-y-1.5 min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    onClick={() => setSelectedCandidateDetail(item.cand)}
+                                    className="font-bold text-sm text-zinc-950 cursor-pointer hover:underline"
+                                  >
+                                    {cName}
+                                  </span>
+                                  <span className="text-xs font-semibold text-zinc-600 bg-white px-2.5 py-0.5 rounded-lg border border-zinc-200">
+                                    Aula #{item.lessonNumber}: {item.lessonTitle}
+                                    {item.lessonDate ? ` (${item.lessonDate.split('-').reverse().join('/')})` : ''}
+                                  </span>
+                                  <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                                    isPending
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : isAccepted
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-red-100 text-red-800'
+                                  }`}>
+                                    {isPending ? 'Pendente de Análise' : isAccepted ? 'Aceita (Não conta falta)' : 'Recusada (Conta falta)'}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-zinc-700 bg-white p-3 rounded-lg border border-zinc-200/80 whitespace-pre-line">
+                                  <strong className="text-zinc-900">Motivo:</strong> {item.reason}
+                                </p>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <WhatsAppButton phone={cPhone} candidateName={cName} compact />
+                                <button
+                                  type="button"
+                                  onClick={() => handleReviewJustification(item, 'aceita')}
+                                  className={`px-3.5 py-2 text-xs font-bold rounded-lg transition flex items-center gap-1.5 cursor-pointer ${
+                                    isAccepted
+                                      ? 'bg-emerald-700 text-white ring-2 ring-emerald-300'
+                                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  }`}
+                                >
+                                  <Icon name="check" className="w-3.5 h-3.5" />
+                                  <span>Aceitar Justificativa</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleReviewJustification(item, 'recusada')}
+                                  className={`px-3.5 py-2 text-xs font-bold rounded-lg transition flex items-center gap-1.5 cursor-pointer ${
+                                    item.status === 'recusada'
+                                      ? 'bg-red-700 text-white ring-2 ring-red-300'
+                                      : 'bg-white hover:bg-red-50 text-red-700 border border-red-200'
+                                  }`}
+                                >
+                                  <Icon name="x" className="w-3.5 h-3.5" />
+                                  <span>Recusar</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {showAttendanceQrModal && getStudentAttendanceUrl && (
                 <div
                   onClick={() => setShowAttendanceQrModal(false)}
@@ -4977,8 +5276,132 @@
                                       <span>{cand.schedule?.date ? `${cand.schedule.date.split('-').reverse().join('/')} às ${cand.schedule.time}` : 'Sem horário'}</span>
                                       <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
                                     </div>
-                                    <span className="text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 block">
-                                      Não agendado — agende na aba Agenda para atribuir entrevistador
+                                    {!cand.schedule?.date && (
+                                      <span className="text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 block">
+                                        Não agendado — agende na aba Agenda para atribuir entrevistador
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Coluna Reagendar / Faltou */}
+                    {(() => {
+                      const colKey = 'reschedule';
+                      const isExpanded = !!expandedKanbanCols[colKey];
+                      const isDragOver = dragOverKanbanCol === colKey;
+                      const list = candidates.filter(c => c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou');
+
+                      if (!isExpanded) {
+                        return (
+                          <div
+                            onClick={() => toggleKanbanCol(colKey)}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverKanbanCol !== colKey) setDragOverKanbanCol(colKey);
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverKanbanCol === colKey) setDragOverKanbanCol(null);
+                            }}
+                            onDrop={async (e) => {
+                              e.preventDefault();
+                              const droppedId = e.dataTransfer.getData('text/plain');
+                              await handleKanbanDropOnColumn(colKey, droppedId);
+                            }}
+                            title="Clique para expandir ou solte um candidato aqui: Reagendar / Faltou"
+                            className={`w-14 shrink-0 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px] border ${
+                              isDragOver
+                                ? 'bg-red-100 border-2 border-red-600 scale-[1.02] shadow-md'
+                                : 'bg-red-50/70 hover:bg-red-100/80 border-red-200'
+                            }`}
+                          >
+                            <div className="flex flex-col items-center gap-2">
+                              <Icon name="chevron-right" className="w-4 h-4 text-red-700" />
+                              <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                            </div>
+                            <span
+                              style={{ writingMode: 'vertical-rl' }}
+                              className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-red-800 whitespace-nowrap my-auto"
+                            >
+                              Reagendar / Faltou
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverKanbanCol !== colKey) setDragOverKanbanCol(colKey);
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverKanbanCol === colKey) setDragOverKanbanCol(null);
+                          }}
+                          onDrop={async (e) => {
+                            e.preventDefault();
+                            const droppedId = e.dataTransfer.getData('text/plain');
+                            await handleKanbanDropOnColumn(colKey, droppedId);
+                          }}
+                          className={`w-64 shrink-0 rounded-xl p-3 flex flex-col space-y-3 transition-all border ${
+                            isDragOver
+                              ? 'bg-red-100/80 border-2 border-red-500 shadow-sm'
+                              : 'bg-red-50/50 border-red-200'
+                          }`}
+                        >
+                          <div className="border-b border-red-200 pb-2 flex items-center justify-between gap-1.5">
+                            <span className="font-bold text-xs uppercase text-red-800 truncate">Reagendar / Faltou</span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleKanbanCol(colKey)}
+                                title="Recolher quadro"
+                                className="p-1 text-red-600 hover:text-red-900 hover:bg-red-200/70 rounded transition cursor-pointer"
+                              >
+                                <Icon name="chevrons-left" className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="space-y-2 overflow-y-auto max-h-[60vh] min-h-[120px]">
+                            {list.length === 0 ? (
+                              <p className="text-[11px] text-red-400 text-center py-6">Arraste candidatos para cá.</p>
+                            ) : (
+                              list.map(cand => {
+                                const isBeingDragged = draggedKanbanCandId === cand.id;
+                                return (
+                                  <div
+                                    key={cand.id}
+                                    draggable
+                                    onDragStart={(e) => {
+                                      setDraggedKanbanCandId(cand.id);
+                                      e.dataTransfer.effectAllowed = 'move';
+                                      try { e.dataTransfer.setData('text/plain', cand.id); } catch (err) {}
+                                    }}
+                                    onDragEnd={() => {
+                                      setDraggedKanbanCandId(null);
+                                      setDragOverKanbanCol(null);
+                                    }}
+                                    onClick={() => setSelectedCandidateDetail(cand)}
+                                    className={`p-2.5 bg-white rounded-lg border border-red-200 shadow-xs space-y-1.5 cursor-pointer transition ${
+                                      isBeingDragged ? 'opacity-45 scale-[0.98]' : 'hover:border-red-300'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <span className="font-bold text-xs text-zinc-950 truncate">{getCandidateName(cand)}</span>
+                                      <span className="text-[9px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded shrink-0">
+                                        {cand.schedule?.status}
+                                      </span>
+                                    </div>
+                                    <span className="text-[10px] text-red-600 block truncate">
+                                      {cand.schedule?.notes || 'Precisa remarcar'}
                                     </span>
                                   </div>
                                 );
@@ -8786,8 +9209,8 @@ Observações: ${notesText || 'Nenhuma'}`;
           )}
 
           {intTab === 'entrevistas' && (
-            <div className="bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
-              <div className="p-5 border-b border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
                 <div>
                   <h2 className="font-bold text-base text-zinc-950">Suas Entrevistas Atribuídas</h2>
                   <p className="text-xs text-zinc-500">Clique no nome do candidato para ver sua ficha de inscrição ou realize a entrevista.</p>
