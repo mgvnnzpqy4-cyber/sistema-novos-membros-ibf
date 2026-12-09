@@ -3020,6 +3020,30 @@
     function CursoView({ activeClass, lessons, candidates, saveLesson, removeLesson, saveCandidate, showToast, questions, candidatesAll, onOpenLightbox, saveClass, getStudentAttendanceUrl, copyStudentAttendanceLink, onOpenPublicStudentAttendance }) {
       const [cursoSubTab, setCursoSubTab] = useState('chamada');
       const [showQrModal, setShowQrModal] = useState(false);
+      const [editingLesson, setEditingLesson] = useState(null);
+      const [editLessonNumber, setEditLessonNumber] = useState(1);
+      const [editLessonTitle, setEditLessonTitle] = useState('');
+      const [editLessonDate, setEditLessonDate] = useState('');
+
+      const openEditLessonModal = (lesson) => {
+        setEditingLesson(lesson);
+        setEditLessonNumber(lesson.number ?? 1);
+        setEditLessonTitle(lesson.title || '');
+        setEditLessonDate(lesson.date || '');
+      };
+
+      const handleSaveEditedLesson = async (e) => {
+        e.preventDefault();
+        if (!editingLesson || !editLessonTitle.trim()) return;
+        await saveLesson({
+          ...editingLesson,
+          number: Number(editLessonNumber) || editingLesson.number || 1,
+          title: editLessonTitle.trim(),
+          date: editLessonDate
+        });
+        setEditingLesson(null);
+        showToast('Aula atualizada com sucesso!');
+      };
 
       const attendanceUrl = getStudentAttendanceUrl ? getStudentAttendanceUrl(activeClass?.id) : '';
       const qrImageUrl = attendanceUrl ? `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=12&data=${encodeURIComponent(attendanceUrl)}` : '';
@@ -3177,12 +3201,21 @@
                         <div>
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-sm text-orange-700">Aula #{lesson.number}</span>
-                            <span className="text-xs font-semibold text-zinc-500">({lesson.date.split('-').reverse().join('/')})</span>
+                            <span className="text-xs font-semibold text-zinc-500">({lesson.date ? lesson.date.split('-').reverse().join('/') : 'Sem data'})</span>
                           </div>
                           <h4 className="font-bold text-base text-zinc-950">{lesson.title}</h4>
                         </div>
 
                         <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditLessonModal(lesson)}
+                            className="px-3 py-1.5 bg-white border border-zinc-300 hover:bg-zinc-100 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer flex items-center gap-1.5"
+                            title="Editar aula"
+                          >
+                            <Icon name="edit-2" className="w-3.5 h-3.5" />
+                            <span>Editar Aula</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => markAllPresent(lesson.id)}
@@ -3327,6 +3360,79 @@
               </div>
             </div>
           )}
+
+          {editingLesson && (
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
+              <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Icon name="edit-2" className="w-4 h-4 text-orange-400" />
+                    <h3 className="font-bold text-base">Editar Aula</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingLesson(null)}
+                    className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+                  >
+                    <Icon name="x-circle" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveEditedLesson} className="p-6 space-y-4 text-sm">
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Nº da Aula</label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={editLessonNumber}
+                        onChange={(e) => setEditLessonNumber(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Data da Aula</label>
+                      <input
+                        type="date"
+                        required
+                        value={editLessonDate}
+                        onChange={(e) => setEditLessonDate(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Título / Tema da Aula</label>
+                    <input
+                      type="text"
+                      required
+                      value={editLessonTitle}
+                      onChange={(e) => setEditLessonTitle(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingLesson(null)}
+                      className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                    >
+                      Salvar Alterações
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       );
     }
@@ -3352,6 +3458,30 @@
       const [candidateToDelete, setCandidateToDelete] = useState(null);
       const [showAttendanceQrModal, setShowAttendanceQrModal] = useState(false);
       const [collapsedKanbanCols, setCollapsedKanbanCols] = useState({});
+      const [editingAdminLesson, setEditingAdminLesson] = useState(null);
+      const [editAdminLessonNumber, setEditAdminLessonNumber] = useState(1);
+      const [editAdminLessonTitle, setEditAdminLessonTitle] = useState('');
+      const [editAdminLessonDate, setEditAdminLessonDate] = useState('');
+
+      const openAdminEditLessonModal = (lesson) => {
+        setEditingAdminLesson(lesson);
+        setEditAdminLessonNumber(lesson.number ?? 1);
+        setEditAdminLessonTitle(lesson.title || '');
+        setEditAdminLessonDate(lesson.date || '');
+      };
+
+      const handleSaveAdminEditedLesson = async (e) => {
+        e.preventDefault();
+        if (!editingAdminLesson || !editAdminLessonTitle.trim()) return;
+        await saveLesson({
+          ...editingAdminLesson,
+          number: Number(editAdminLessonNumber) || editingAdminLesson.number || 1,
+          title: editAdminLessonTitle.trim(),
+          date: editAdminLessonDate
+        });
+        setEditingAdminLesson(null);
+        showToast('Aula atualizada com sucesso!');
+      };
 
       const toggleKanbanCol = (colKey) => {
         setCollapsedKanbanCols(prev => ({ ...prev, [colKey]: !prev[colKey] }));
@@ -4586,7 +4716,7 @@
                 <div className="flex items-center justify-between border-b border-zinc-200 pb-4">
                   <div>
                     <h3 className="font-bold text-base text-zinc-950">Gerenciar Aulas ({activeClass?.name})</h3>
-                    <p className="text-xs text-zinc-500">Adicione e remova as aulas desta turma.</p>
+                    <p className="text-xs text-zinc-500">Adicione, edite e remova as aulas desta turma.</p>
                   </div>
                 </div>
 
@@ -4648,20 +4778,104 @@
                       <div key={l.id} className="p-4 rounded-xl border border-zinc-200 flex items-center justify-between gap-3 bg-zinc-50">
                         <div>
                           <span className="font-bold text-sm text-orange-700">Aula #{l.number}: {l.title}</span>
-                          <span className="text-xs text-zinc-500 block">Data: {l.date.split('-').reverse().join('/')}</span>
+                          <span className="text-xs text-zinc-500 block">Data: {l.date ? l.date.split('-').reverse().join('/') : 'Sem data'}</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => removeLesson(l.id)}
-                          className="p-2 text-zinc-400 hover:text-red-600 rounded-lg cursor-pointer"
-                        >
-                          <Icon name="trash-2" className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openAdminEditLessonModal(l)}
+                            className="p-2 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70 rounded-lg transition cursor-pointer"
+                            title="Editar aula"
+                          >
+                            <Icon name="edit-2" className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeLesson(l.id)}
+                            className="p-2 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                            title="Apagar aula"
+                          >
+                            <Icon name="trash-2" className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
+
+              {editingAdminLesson && (
+                <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
+                  <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+                    <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Icon name="edit-2" className="w-4 h-4 text-orange-400" />
+                        <h3 className="font-bold text-base">Editar Aula</h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingAdminLesson(null)}
+                        className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+                      >
+                        <Icon name="x-circle" className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleSaveAdminEditedLesson} className="p-6 space-y-4 text-sm">
+                      <div className="grid grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-zinc-700 mb-1">Nº da Aula</label>
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            value={editAdminLessonNumber}
+                            onChange={(e) => setEditAdminLessonNumber(e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="block text-xs font-semibold text-zinc-700 mb-1">Data da Aula</label>
+                          <input
+                            type="date"
+                            required
+                            value={editAdminLessonDate}
+                            onChange={(e) => setEditAdminLessonDate(e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-zinc-700 mb-1">Título / Tema da Aula</label>
+                        <input
+                          type="text"
+                          required
+                          value={editAdminLessonTitle}
+                          onChange={(e) => setEditAdminLessonTitle(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                        />
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingAdminLesson(null)}
+                          className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                        >
+                          Salvar Alterações
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -4773,6 +4987,158 @@
             />
           )}
 
+          {showPendingModal && (
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
+              <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
+                  <div>
+                    <h3 className="font-bold text-base">Detalhamento de Casos Pendentes</h3>
+                    <p className="text-xs text-zinc-400">Candidatos com pendência de batismo, discipulado ou remarcação</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPendingModal(false)}
+                    className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+                  >
+                    <Icon name="x-circle" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="p-4 bg-amber-50 border-b border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 flex-1">
+                    <span className="text-xs font-bold text-amber-900 shrink-0">Filtrar / PDF:</span>
+                    <select
+                      value={pendingPdfType}
+                      onChange={(e) => setPendingPdfType(e.target.value)}
+                      className="flex-1 bg-white border border-amber-300 rounded-lg px-3 py-1.5 text-xs font-semibold text-zinc-900 cursor-pointer"
+                    >
+                      <option value="todos">Todas as Pendências</option>
+                      <option value="batismo">Pendência de Batismo ({pendingBreakdown.baptism.length})</option>
+                      <option value="discipulado">Pendência de Discipulado ({pendingBreakdown.discipleship.length})</option>
+                      <option value="reagendar">Remarcações / Faltas ({pendingBreakdown.rescheduling.length})</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPendingPdf}
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Icon name="printer" className="w-3.5 h-3.5" />
+                    <span>Baixar PDF</span>
+                  </button>
+                </div>
+
+                <div className="p-6 overflow-y-auto space-y-5 text-sm flex-1">
+                  {(pendingPdfType === 'todos' || pendingPdfType === 'batismo') && (
+                    <div className="space-y-2">
+                      <h4 className="font-bold text-xs uppercase tracking-wider text-sky-800">
+                        Pendência de Batismo ({pendingBreakdown.baptism.length})
+                      </h4>
+                      {pendingBreakdown.baptism.length === 0 ? (
+                        <p className="text-xs text-zinc-400">Nenhum caso pendente.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {pendingBreakdown.baptism.map(c => {
+                            const cName = getCandidateName(c);
+                            const cPhone = getCandidatePhone(c);
+                            return (
+                              <div key={c.id} className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span
+                                    onClick={() => { setShowPendingModal(false); setSelectedCandidateDetail(c); }}
+                                    className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
+                                  >
+                                    {cName}
+                                  </span>
+                                  <span className="text-[11px] text-zinc-500">{cPhone || 'Sem telefone'}</span>
+                                </div>
+                                <WhatsAppButton phone={cPhone} candidateName={cName} compact />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(pendingPdfType === 'todos' || pendingPdfType === 'discipulado') && (
+                    <div className="space-y-2">
+                      <h4 className="font-bold text-xs uppercase tracking-wider text-sky-800">
+                        Pendência de Discipulado ({pendingBreakdown.discipleship.length})
+                      </h4>
+                      {pendingBreakdown.discipleship.length === 0 ? (
+                        <p className="text-xs text-zinc-400">Nenhum caso pendente.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {pendingBreakdown.discipleship.map(c => {
+                            const cName = getCandidateName(c);
+                            const cPhone = getCandidatePhone(c);
+                            return (
+                              <div key={c.id} className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span
+                                    onClick={() => { setShowPendingModal(false); setSelectedCandidateDetail(c); }}
+                                    className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
+                                  >
+                                    {cName}
+                                  </span>
+                                  <span className="text-[11px] text-zinc-500">{cPhone || 'Sem telefone'}</span>
+                                </div>
+                                <WhatsAppButton phone={cPhone} candidateName={cName} compact />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(pendingPdfType === 'todos' || pendingPdfType === 'reagendar') && (
+                    <div className="space-y-2">
+                      <h4 className="font-bold text-xs uppercase tracking-wider text-red-800">
+                        Remarcações / Faltas ({pendingBreakdown.rescheduling.length})
+                      </h4>
+                      {pendingBreakdown.rescheduling.length === 0 ? (
+                        <p className="text-xs text-zinc-400">Nenhum caso pendente.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {pendingBreakdown.rescheduling.map(c => {
+                            const cName = getCandidateName(c);
+                            const cPhone = getCandidatePhone(c);
+                            return (
+                              <div key={c.id} className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span
+                                    onClick={() => { setShowPendingModal(false); setSelectedCandidateDetail(c); }}
+                                    className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
+                                  >
+                                    {cName}
+                                  </span>
+                                  <span className="text-[11px] text-zinc-500">{cPhone || 'Sem telefone'} • {c.schedule?.status}</span>
+                                </div>
+                                <WhatsAppButton phone={cPhone} candidateName={cName} compact />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 bg-zinc-50 border-t border-zinc-200 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowPendingModal(false)}
+                    className="px-5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {candidateToDelete && (
             <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
               <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
@@ -4813,183 +5179,6 @@
               </div>
             </div>
           )}
-
-          {showPendingModal && (
-            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
-              <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-                <div className="p-5 bg-amber-600 text-white flex items-center justify-between">
-                  <h3 className="font-bold text-base flex items-center gap-2">
-                    <Icon name="alert-circle" className="w-5 h-5" /> Detalhamento de Casos Pendentes
-                  </h3>
-                  <button onClick={() => setShowPendingModal(false)} className="p-1 text-amber-200 hover:text-white rounded-lg cursor-pointer">
-                    <Icon name="x-circle" className="w-5 h-5" />
-                  </button>
-                </div>
-
-                {/* Barra de Filtro e Geração de PDF por Tipo de Pendência */}
-                <div className="px-6 py-4 bg-amber-50/70 border-b border-amber-200/80 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                  <div className="flex-1">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-amber-900 mb-1">
-                      Filtrar / Selecionar Tipo de Pendência para PDF
-                    </label>
-                    <select
-                      value={pendingPdfType}
-                      onChange={(e) => setPendingPdfType(e.target.value)}
-                      className="w-full px-3.5 py-2 bg-white border border-amber-300 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-amber-600 cursor-pointer"
-                    >
-                      <option value="todos">Todas as Pendências ({stats.pendingCases})</option>
-                      <option value="batismo">Pendência de Batismo ({pendingBreakdown.baptism.length})</option>
-                      <option value="discipulado">Pendência de Discipulado ({pendingBreakdown.discipleship.length})</option>
-                      <option value="reagendar">Remarcações / Faltas ({pendingBreakdown.rescheduling.length})</option>
-                    </select>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleDownloadPendingPdf}
-                    className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-2 shadow-xs cursor-pointer shrink-0"
-                  >
-                    <Icon name="printer" className="w-4 h-4" />
-                    <span>Baixar PDF</span>
-                  </button>
-                </div>
-
-                <div className="p-6 overflow-y-auto space-y-6 text-sm">
-                  {(pendingPdfType === 'todos' || pendingPdfType === 'batismo') && (
-                    <div className="space-y-3">
-                      <h4 className="font-bold text-xs uppercase tracking-wider text-zinc-500">
-                        Pendência de Batismo ({pendingBreakdown.baptism.length})
-                      </h4>
-                      {pendingBreakdown.baptism.length === 0 ? (
-                        <p className="text-xs text-zinc-400">Nenhum candidato com pendência de batismo.</p>
-                      ) : (
-                        pendingBreakdown.baptism.map(c => {
-                          const cName = getCandidateName(c);
-                          const cPhone = getCandidatePhone(c);
-                          return (
-                            <div key={c.id} className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <span
-                                  onClick={() => {
-                                    setShowPendingModal(false);
-                                    setSelectedCandidateDetail(c);
-                                  }}
-                                  className="font-semibold text-zinc-950 block truncate cursor-pointer hover:underline"
-                                >
-                                  {cName}
-                                </span>
-                                {cPhone && <span className="text-xs text-zinc-500 block">{cPhone}</span>}
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <WhatsAppButton
-                                  phone={cPhone}
-                                  candidateName={cName}
-                                  customMessage={`Olá ${cName}, paz do Senhor! Entramos em contato referente ao seu batismo no processo de novos membros da IBF.`}
-                                  compact
-                                />
-                                <span className="text-xs font-bold text-sky-800 bg-sky-100 px-2.5 py-1 rounded-full">{c.evaluation}</span>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-
-                  {(pendingPdfType === 'todos' || pendingPdfType === 'discipulado') && (
-                    <div className={`space-y-3 ${pendingPdfType === 'todos' ? 'border-t border-zinc-200 pt-4' : ''}`}>
-                      <h4 className="font-bold text-xs uppercase tracking-wider text-zinc-500">
-                        Pendência de Discipulado ({pendingBreakdown.discipleship.length})
-                      </h4>
-                      {pendingBreakdown.discipleship.length === 0 ? (
-                        <p className="text-xs text-zinc-400">Nenhum candidato com pendência de discipulado.</p>
-                      ) : (
-                        pendingBreakdown.discipleship.map(c => {
-                          const cName = getCandidateName(c);
-                          const cPhone = getCandidatePhone(c);
-                          return (
-                            <div key={c.id} className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <span
-                                  onClick={() => {
-                                    setShowPendingModal(false);
-                                    setSelectedCandidateDetail(c);
-                                  }}
-                                  className="font-semibold text-zinc-950 block truncate cursor-pointer hover:underline"
-                                >
-                                  {cName}
-                                </span>
-                                {cPhone && <span className="text-xs text-zinc-500 block">{cPhone}</span>}
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <WhatsAppButton
-                                  phone={cPhone}
-                                  candidateName={cName}
-                                  customMessage={`Olá ${cName}, paz do Senhor! Entramos em contato referente ao seu discipulado no processo de novos membros da IBF.`}
-                                  compact
-                                />
-                                <span className="text-xs font-bold text-sky-800 bg-sky-100 px-2.5 py-1 rounded-full">{c.evaluation}</span>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-
-                  {(pendingPdfType === 'todos' || pendingPdfType === 'reagendar') && (
-                    <div className={`space-y-3 ${pendingPdfType === 'todos' ? 'border-t border-zinc-200 pt-4' : ''}`}>
-                      <h4 className="font-bold text-xs uppercase tracking-wider text-zinc-500">
-                        Remarcações / Faltas ({pendingBreakdown.rescheduling.length})
-                      </h4>
-                      {pendingBreakdown.rescheduling.length === 0 ? (
-                        <p className="text-xs text-zinc-400">Nenhum candidato aguardando remarcação.</p>
-                      ) : (
-                        pendingBreakdown.rescheduling.map(c => {
-                          const cName = getCandidateName(c);
-                          const cPhone = getCandidatePhone(c);
-                          return (
-                            <div key={c.id} className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <span
-                                  onClick={() => {
-                                    setShowPendingModal(false);
-                                    setSelectedCandidateDetail(c);
-                                  }}
-                                  className="font-semibold text-zinc-950 block truncate cursor-pointer hover:underline"
-                                >
-                                  {cName}
-                                </span>
-                                {cPhone && <span className="text-xs text-zinc-500 block">{cPhone}</span>}
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <WhatsAppButton
-                                  phone={cPhone}
-                                  candidateName={cName}
-                                  customMessage={`Olá ${cName}, paz do Senhor! Entramos em contato para remarcar sua entrevista de membresia na IBF.`}
-                                  compact
-                                />
-                                <span className="text-xs font-bold text-red-700 bg-red-100 px-2.5 py-1 rounded-full">{c.schedule?.status || 'Reagendar'}</span>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-
-                  <div className="pt-2 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setShowPendingModal(false)}
-                      className="px-4 py-2 bg-zinc-100 text-zinc-700 text-xs font-semibold rounded-lg cursor-pointer"
-                    >
-                      Fechar
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       );
     }
@@ -5003,21 +5192,21 @@
       const handleCreateClass = async (e) => {
         e.preventDefault();
         if (!newClassName.trim()) return;
-        const newId = `turma-${Date.now()}`;
-        await saveClass({
-          id: newId,
+        const newCls = {
+          id: `turma-${Date.now()}`,
           name: newClassName.trim(),
           isOpen: true,
-          createdAt: new Date().toISOString().split('T')[0],
-          registrationStartDate: newClassStartDate || '',
-          registrationDeadline: newClassDeadline || '',
-          attendanceThreshold: 60
-        });
+          createdAt: getLocalTodayStr(),
+          attendanceThreshold: 60,
+          registrationStartDate: newClassStartDate,
+          registrationDeadline: newClassDeadline
+        };
+        await saveClass(newCls);
+        setActiveClassId(newCls.id);
         setNewClassName('');
         setNewClassStartDate('');
         setNewClassDeadline('');
-        setActiveClassId(newId);
-        showToast('Turma criada com sucesso!');
+        showToast('Nova turma criada com sucesso!');
       };
 
       const handleToggleOpen = async (cls) => {
