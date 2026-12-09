@@ -517,6 +517,14 @@
       const [lightboxPhoto, setLightboxPhoto] = useState(null);
       const [currentCalendarDate, setCurrentCalendarDate] = useState(new Date());
 
+      useEffect(() => {
+        if (currentUser?.role === 'organizador') {
+          setAdminTab('agenda');
+        } else if (currentUser?.role === 'admin') {
+          setAdminTab('dashboard');
+        }
+      }, [currentUser]);
+
       const showToast = (message, type = 'success') => {
         setToast({ message, type });
         setTimeout(() => setToast(null), 3500);
@@ -3459,6 +3467,7 @@
       const [candidateToDelete, setCandidateToDelete] = useState(null);
       const [showAttendanceQrModal, setShowAttendanceQrModal] = useState(false);
       const [collapsedKanbanCols, setCollapsedKanbanCols] = useState({});
+      const [agendaViewMode, setAgendaViewMode] = useState('lista');
       const [editingAdminLesson, setEditingAdminLesson] = useState(null);
       const [editAdminLessonNumber, setEditAdminLessonNumber] = useState(1);
       const [editAdminLessonTitle, setEditAdminLessonTitle] = useState('');
@@ -3489,8 +3498,8 @@
       };
 
       useEffect(() => {
-        if (isOrganizerRole && adminTab === 'dashboard') {
-          setAdminTab('inscricoes');
+        if (isOrganizerRole && adminTab !== 'agenda') {
+          setAdminTab('agenda');
         }
       }, [isOrganizerRole, adminTab]);
 
@@ -3786,31 +3795,33 @@
 
       return (
         <div className="space-y-6">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 bg-white border border-zinc-200 rounded-2xl p-2 shadow-sm no-print">
-            {[
-              ...(isAdminRole ? [{ id: 'dashboard', label: 'Dashboard e Inscrições', icon: 'bar-chart-3' }] : []),
-              ...(isAdminRole ? [{ id: 'aulas', label: 'Aulas e Chamada', icon: 'check-square' }] : []),
-              { id: 'agenda', label: 'Agenda', icon: 'calendar' },
-              ...(isAdminRole ? [{ id: 'formulario', label: 'Formulários e Perguntas', icon: 'file-text' }] : []),
-              ...(isAdminRole ? [{ id: 'turmas', label: 'Gerenciar Turmas', icon: 'layers' }] : []),
-              ...(isAdminRole ? [{ id: 'usuarios', label: 'Usuários', icon: 'users' }] : []),
-              ...(isAdminRole ? [{ id: 'relatorio', label: 'Relatórios', icon: 'printer' }] : [])
-            ].map(tab => {
-              const active = adminTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setAdminTab(tab.id)}
-                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-                    active ? 'bg-zinc-900 text-white shadow-xs' : 'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
-                  }`}
-                >
-                  <Icon name={tab.icon} className="w-4 h-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {isAdminRole && (
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 bg-white border border-zinc-200 rounded-2xl p-2 shadow-sm no-print">
+              {[
+                { id: 'dashboard', label: 'Dashboard e Inscrições', icon: 'bar-chart-3' },
+                { id: 'aulas', label: 'Aulas e Chamada', icon: 'check-square' },
+                { id: 'agenda', label: 'Agenda', icon: 'calendar' },
+                { id: 'formulario', label: 'Formulários e Perguntas', icon: 'file-text' },
+                { id: 'turmas', label: 'Gerenciar Turmas', icon: 'layers' },
+                { id: 'usuarios', label: 'Usuários', icon: 'users' },
+                { id: 'relatorio', label: 'Relatórios', icon: 'printer' }
+              ].map(tab => {
+                const active = adminTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setAdminTab(tab.id)}
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                      active ? 'bg-zinc-900 text-white shadow-xs' : 'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                    }`}
+                  >
+                    <Icon name={tab.icon} className="w-4 h-4" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {adminTab === 'dashboard' && (
             <div className="space-y-6">
@@ -4881,16 +4892,284 @@
           )}
 
           {adminTab === 'agenda' && (
-            <ScheduleAgendaView
-              candidates={candidates}
-              interviewers={interviewers}
-              saveCandidate={saveCandidate}
-              showToast={showToast}
-              role={isOrganizerRole ? 'organizador' : 'admin'}
-              currentCalendarDate={currentCalendarDate}
-              setCurrentCalendarDate={setCurrentCalendarDate}
-              onSelectCandidate={(c) => setSelectedCandidateDetail(c)}
-            />
+            <div className="space-y-4">
+              <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3 no-print">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAgendaViewMode('lista')}
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 ${
+                      agendaViewMode === 'lista'
+                        ? 'bg-zinc-900 text-white shadow-2xs'
+                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                    }`}
+                  >
+                    <Icon name="calendar" className="w-4 h-4" />
+                    <span>Agenda & Calendário</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAgendaViewMode('kanban')}
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 ${
+                      agendaViewMode === 'kanban'
+                        ? 'bg-zinc-900 text-white shadow-2xs'
+                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                    }`}
+                  >
+                    <Icon name="columns" className="w-4 h-4" />
+                    <span>Visão Kanban</span>
+                  </button>
+                </div>
+
+                {agendaViewMode === 'kanban' && Object.values(collapsedKanbanCols).some(Boolean) && (
+                  <button
+                    type="button"
+                    onClick={() => setCollapsedKanbanCols({})}
+                    className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer"
+                  >
+                    Expandir Todos os Quadros
+                  </button>
+                )}
+              </div>
+
+              {agendaViewMode === 'lista' ? (
+                <ScheduleAgendaView
+                  candidates={candidates}
+                  interviewers={interviewers}
+                  saveCandidate={saveCandidate}
+                  showToast={showToast}
+                  role={isOrganizerRole ? 'organizador' : 'admin'}
+                  currentCalendarDate={currentCalendarDate}
+                  setCurrentCalendarDate={setCurrentCalendarDate}
+                  onSelectCandidate={(c) => setSelectedCandidateDetail(c)}
+                  showSideCalendar={true}
+                />
+              ) : (
+                <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
+                  <div className="border-b border-zinc-200 pb-3">
+                    <h3 className="text-base font-bold text-zinc-950">Agenda em Kanban</h3>
+                    <p className="text-xs text-zinc-500">Acompanhe as entrevistas por etapa e entrevistador. Clique no ícone para recolher ou expandir cada coluna.</p>
+                  </div>
+
+                  <div className="flex gap-4 overflow-x-auto pb-4 items-stretch">
+                    {(() => {
+                      const colKey = 'unassigned';
+                      const isCollapsed = !!collapsedKanbanCols[colKey];
+                      const list = candidates.filter(c => !c.interviewerId && c.interviewStatus !== 'concluida' && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
+
+                      if (isCollapsed) {
+                        return (
+                          <div
+                            onClick={() => toggleKanbanCol(colKey)}
+                            title="Clique para expandir: Aguardando direcionamento"
+                            className="w-12 shrink-0 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[240px]"
+                          >
+                            <div className="flex flex-col items-center gap-2">
+                              <Icon name="chevron-right" className="w-4 h-4 text-zinc-600" />
+                              <span className="text-[10px] font-bold bg-zinc-200 text-zinc-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                            </div>
+                            <span
+                              style={{ writingMode: 'vertical-rl' }}
+                              className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-zinc-700 whitespace-nowrap my-auto"
+                            >
+                              Aguardando direcionamento
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="w-64 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
+                          <div className="border-b border-zinc-200 pb-2 flex items-center justify-between gap-1.5">
+                            <span className="font-bold text-xs uppercase text-zinc-700 truncate">Aguardando direcionamento</span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="text-[10px] font-bold bg-zinc-200 px-1.5 py-0.5 rounded">{list.length}</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleKanbanCol(colKey)}
+                                title="Recolher quadro"
+                                className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 rounded transition cursor-pointer"
+                              >
+                                <Icon name="chevrons-left" className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="space-y-2 overflow-y-auto max-h-[60vh]">
+                            {list.length === 0 ? (
+                              <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
+                            ) : (
+                              list.map(cand => (
+                                <div key={cand.id} className="p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-2">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span
+                                      onClick={() => setSelectedCandidateDetail(cand)}
+                                      className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
+                                    >
+                                      {getCandidateName(cand)}
+                                    </span>
+                                    <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
+                                  </div>
+                                  <select
+                                    value=""
+                                    onChange={(e) => {
+                                      if (e.target.value) {
+                                        saveCandidate({ ...cand, interviewerId: e.target.value });
+                                        showToast('Entrevistador atribuído!');
+                                      }
+                                    }}
+                                    className="text-[10px] bg-zinc-100 border border-zinc-300 rounded px-1.5 py-1 font-semibold cursor-pointer w-full"
+                                  >
+                                    <option value="">Atribuir entrevistador...</option>
+                                    {interviewers.map(int => (
+                                      <option key={int.id} value={int.id}>{int.name}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {interviewers.map(int => {
+                      const colKey = `int-${int.id}`;
+                      const isCollapsed = !!collapsedKanbanCols[colKey];
+                      const list = candidates.filter(c => c.interviewerId === int.id && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
+
+                      if (isCollapsed) {
+                        return (
+                          <div
+                            key={int.id}
+                            onClick={() => toggleKanbanCol(colKey)}
+                            title={`Clique para expandir: ${int.name}`}
+                            className="w-12 shrink-0 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[240px]"
+                          >
+                            <div className="flex flex-col items-center gap-2">
+                              <Icon name="chevron-right" className="w-4 h-4 text-zinc-600" />
+                              <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                            </div>
+                            <span
+                              style={{ writingMode: 'vertical-rl' }}
+                              className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-zinc-800 whitespace-nowrap my-auto"
+                            >
+                              {int.name}
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div key={int.id} className="w-64 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
+                          <div className="border-b border-zinc-200 pb-2 flex items-center justify-between gap-1.5">
+                            <span className="font-bold text-xs uppercase text-zinc-800 truncate">{int.name}</span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleKanbanCol(colKey)}
+                                title="Recolher quadro"
+                                className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 rounded transition cursor-pointer"
+                              >
+                                <Icon name="chevrons-left" className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 overflow-y-auto max-h-[60vh]">
+                            {list.length === 0 ? (
+                              <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
+                            ) : (
+                              list.map(cand => (
+                                <div key={cand.id} className="p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-1.5">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span onClick={() => setSelectedCandidateDetail(cand)} className="font-bold text-xs text-zinc-950 truncate cursor-pointer hover:underline">{getCandidateName(cand)}</span>
+                                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                      cand.interviewStatus === 'concluida' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                                    }`}>
+                                      {cand.interviewStatus === 'concluida' ? 'Entrevistado' : 'Agendado'}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-500">
+                                    <span>{cand.schedule?.date ? `${cand.schedule.date.split('-').reverse().join('/')} às ${cand.schedule.time}` : 'Sem horário'}</span>
+                                    <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
+                                  </div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {(() => {
+                      const colKey = 'reschedule';
+                      const isCollapsed = !!collapsedKanbanCols[colKey];
+                      const list = candidates.filter(c => c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou');
+
+                      if (isCollapsed) {
+                        return (
+                          <div
+                            onClick={() => toggleKanbanCol(colKey)}
+                            title="Clique para expandir: Reagendar / Faltou"
+                            className="w-12 shrink-0 bg-red-50 hover:bg-red-100/80 border border-red-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[240px]"
+                          >
+                            <div className="flex flex-col items-center gap-2">
+                              <Icon name="chevron-right" className="w-4 h-4 text-red-700" />
+                              <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                            </div>
+                            <span
+                              style={{ writingMode: 'vertical-rl' }}
+                              className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-red-800 whitespace-nowrap my-auto"
+                            >
+                              Reagendar / Faltou
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="w-64 shrink-0 bg-red-50/50 border border-red-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
+                          <div className="border-b border-red-200 pb-2 flex items-center justify-between gap-1.5">
+                            <span className="font-bold text-xs uppercase text-red-800 truncate">Reagendar / Faltou</span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleKanbanCol(colKey)}
+                                title="Recolher quadro"
+                                className="p-1 text-red-600 hover:text-red-900 hover:bg-red-100 rounded transition cursor-pointer"
+                              >
+                                <Icon name="chevrons-left" className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="space-y-2 overflow-y-auto max-h-[60vh]">
+                            {list.length === 0 ? (
+                              <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
+                            ) : (
+                              list.map(cand => (
+                                <div key={cand.id} onClick={() => setSelectedCandidateDetail(cand)} className="p-2.5 bg-white rounded-lg border border-red-200 shadow-xs space-y-1.5 cursor-pointer">
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-bold text-xs text-zinc-950 truncate">{getCandidateName(cand)}</span>
+                                    <span className="text-[9px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">
+                                      {cand.schedule?.status}
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] text-red-600 block truncate">
+                                    {cand.schedule?.notes || 'Precisa remarcar'}
+                                  </span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           {adminTab === 'formulario' && (
@@ -7243,9 +7522,11 @@ Observações: ${notesText || 'Nenhuma'}`;
       currentCalendarDate,
       setCurrentCalendarDate,
       onSelectCandidate,
-      lockedInterviewerId = null
+      lockedInterviewerId = null,
+      showSideCalendar = false
     }) {
       const [selectedInterviewerFilter, setSelectedInterviewerFilter] = useState(lockedInterviewerId || 'todos');
+      const [selectedCalendarDay, setSelectedCalendarDay] = useState(getLocalTodayStr());
       const [scheduleModalCand, setScheduleModalCand] = useState(null);
       const [schedInterviewerId, setSchedInterviewerId] = useState('');
       const [schedDate, setSchedDate] = useState('');
@@ -7256,6 +7537,7 @@ Observações: ${notesText || 'Nenhuma'}`;
       const [schedNotes, setSchedNotes] = useState('');
       const [showNewBookingModal, setShowNewBookingModal] = useState(false);
       const [newBookingCandId, setNewBookingCandId] = useState('');
+      const [agendaSubTab, setAgendaSubTab] = useState('nao_agendados');
 
       useEffect(() => {
         if (lockedInterviewerId) {
@@ -7351,63 +7633,67 @@ Observações: ${notesText || 'Nenhuma'}`;
         return Array.from(dateSet).sort();
       }, [interviewers, candidates, scheduleModalCand, lockedInterviewerId]);
 
-      // 2ª etapa em cascata: horários disponíveis (blocos de 1h) na data escolhida
-      const availableCascadeTimes = useMemo(() => {
-        if (!schedDate) return [];
-        const timeSet = new Set();
-        const poolInterviewers = lockedInterviewerId
-          ? (interviewers || []).filter(i => i.id === lockedInterviewerId)
-          : (interviewers || []);
-
-        poolInterviewers.forEach(intObj => {
-          const slots = getInterviewerDateSlots(intObj, schedDate);
-          slots.forEach(timeStr => {
-            const isOccupied = (candidates || []).some(c =>
-              c.id !== scheduleModalCand?.id &&
-              c.interviewerId === intObj.id &&
-              c.schedule?.date === schedDate &&
-              c.schedule?.time === timeStr &&
-              c.schedule?.status !== 'Reagendar' &&
-              c.schedule?.status !== 'Faltou'
-            );
-            const isCurrent = scheduleModalCand?.schedule?.date === schedDate && scheduleModalCand?.schedule?.time === timeStr;
-            if (!isOccupied || isCurrent) timeSet.add(timeStr);
-          });
-        });
-
-        return Array.from(timeSet).sort();
-      }, [schedDate, interviewers, candidates, scheduleModalCand, lockedInterviewerId]);
-
-      // 3ª etapa em cascata: entrevistadores disponíveis na data e horário escolhidos
+      // 2ª etapa em cascata: entrevistadores disponíveis na data escolhida
       const availableCascadeInterviewers = useMemo(() => {
-        if (!schedDate || !schedTime) return [];
+        if (!schedDate) return [];
         const poolInterviewers = lockedInterviewerId
           ? (interviewers || []).filter(i => i.id === lockedInterviewerId)
           : (interviewers || []);
 
         return poolInterviewers.filter(intObj => {
           const slots = getInterviewerDateSlots(intObj, schedDate);
-          if (!slots.includes(schedTime)) {
+          if (slots.length === 0) {
             return scheduleModalCand?.interviewerId === intObj.id &&
-              scheduleModalCand?.schedule?.date === schedDate &&
-              scheduleModalCand?.schedule?.time === schedTime;
+              scheduleModalCand?.schedule?.date === schedDate;
           }
+          const hasFreeSlot = slots.some(tStr => {
+            const isOccupied = (candidates || []).some(c =>
+              c.id !== scheduleModalCand?.id &&
+              c.interviewerId === intObj.id &&
+              c.schedule?.date === schedDate &&
+              c.schedule?.time === tStr &&
+              c.schedule?.status !== 'Reagendar' &&
+              c.schedule?.status !== 'Faltou'
+            );
+            const isCurrent = scheduleModalCand?.interviewerId === intObj.id &&
+              scheduleModalCand?.schedule?.date === schedDate &&
+              scheduleModalCand?.schedule?.time === tStr;
+            return !isOccupied || isCurrent;
+          });
+          return hasFreeSlot;
+        });
+      }, [schedDate, interviewers, candidates, scheduleModalCand, lockedInterviewerId]);
+
+      // 3ª etapa em cascata: horários disponíveis (blocos de 1h) na data e entrevistador escolhidos
+      const availableCascadeTimes = useMemo(() => {
+        const activeIntId = lockedInterviewerId || schedInterviewerId;
+        if (!schedDate || !activeIntId) return [];
+        const intObj = (interviewers || []).find(i => i.id === activeIntId);
+        if (!intObj) return [];
+
+        const slots = getInterviewerDateSlots(intObj, schedDate);
+        const freeSlots = slots.filter(timeStr => {
           const isOccupied = (candidates || []).some(c =>
             c.id !== scheduleModalCand?.id &&
-            c.interviewerId === intObj.id &&
+            c.interviewerId === activeIntId &&
             c.schedule?.date === schedDate &&
-            c.schedule?.time === schedTime &&
+            c.schedule?.time === timeStr &&
             c.schedule?.status !== 'Reagendar' &&
             c.schedule?.status !== 'Faltou'
           );
-          return !isOccupied;
+          const isCurrent = scheduleModalCand?.interviewerId === activeIntId &&
+            scheduleModalCand?.schedule?.date === schedDate &&
+            scheduleModalCand?.schedule?.time === timeStr;
+          return !isOccupied || isCurrent;
         });
-      }, [schedDate, schedTime, interviewers, candidates, scheduleModalCand, lockedInterviewerId]);
+
+        return Array.from(new Set(freeSlots)).sort();
+      }, [schedDate, schedInterviewerId, lockedInterviewerId, interviewers, candidates, scheduleModalCand]);
 
       const scheduledCandidates = useMemo(() => {
         const list = (candidates || []).filter(c => {
           if (effectiveIntFilter !== 'todos' && c.interviewerId !== effectiveIntFilter) return false;
-          return !!c.schedule?.date || c.interviewStatus === 'concluida';
+          return !!c.schedule?.date && c.schedule?.status !== 'Reagendar';
         });
         list.sort((a, b) => {
           const da = `${a.schedule?.date || '9999-99-99'} ${a.schedule?.time || '99:99'}`;
@@ -7416,6 +7702,28 @@ Observações: ${notesText || 'Nenhuma'}`;
         });
         return list;
       }, [candidates, effectiveIntFilter]);
+
+      const unscheduledCandidates = useMemo(() => {
+        const list = (candidates || []).filter(c => {
+          if (c.interviewStatus === 'concluida') return false;
+          const hasActiveSchedule = !!c.schedule?.date && c.schedule?.status !== 'Reagendar';
+          if (hasActiveSchedule) return false;
+          if (effectiveIntFilter !== 'todos' && c.interviewerId && c.interviewerId !== effectiveIntFilter) {
+            return false;
+          }
+          return true;
+        });
+        return list;
+      }, [candidates, effectiveIntFilter]);
+
+      const handleMoveToUnscheduled = async (cand) => {
+        if (!cand) return;
+        await saveCandidate({
+          ...cand,
+          schedule: null
+        });
+        showToast(`${getCandidateName(cand)} movido para Não Agendados.`);
+      };
 
       const modalSpouse = useMemo(() => {
         if (!scheduleModalCand?.spouseId) return null;
@@ -7429,7 +7737,7 @@ Observações: ${notesText || 'Nenhuma'}`;
         setSchedInterviewerId(lockedInterviewerId || cand.interviewerId || '');
         setSchedBookCoupleTogether(true);
         setSchedLocation(cand.schedule?.location || 'Sala 01 - Presencial');
-        setSchedStatus(cand.schedule?.status || 'Agendado');
+        setSchedStatus(cand.schedule?.status && cand.schedule.status !== 'Reagendar' ? cand.schedule.status : 'Agendado');
         setSchedNotes(cand.schedule?.notes || '');
       };
 
@@ -7526,6 +7834,149 @@ Observações: ${notesText || 'Nenhuma'}`;
         openScheduleModal(cand);
       };
 
+      const calendarMeta = useMemo(() => {
+        const baseDate = currentCalendarDate instanceof Date ? currentCalendarDate : new Date();
+        const year = baseDate.getFullYear();
+        const month = baseDate.getMonth();
+        const firstDayOfMonth = new Date(year, month, 1).getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const monthLabel = baseDate.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+
+        const interviewsByDate = {};
+        (candidates || []).forEach(c => {
+          if (!c.schedule?.date || c.schedule?.status === 'Reagendar') return;
+          if (effectiveIntFilter !== 'todos' && c.interviewerId !== effectiveIntFilter) return;
+          if (!interviewsByDate[c.schedule.date]) {
+            interviewsByDate[c.schedule.date] = [];
+          }
+          interviewsByDate[c.schedule.date].push(c);
+        });
+
+        Object.keys(interviewsByDate).forEach(dKey => {
+          interviewsByDate[dKey].sort((a, b) => (a.schedule?.time || '').localeCompare(b.schedule?.time || ''));
+        });
+
+        return { year, month, firstDayOfMonth, daysInMonth, monthLabel, interviewsByDate };
+      }, [currentCalendarDate, candidates, effectiveIntFilter]);
+
+      const selectedDayInterviews = calendarMeta.interviewsByDate[selectedCalendarDay] || [];
+
+      const renderCalendarPanel = () => (
+        <div className="bg-zinc-50/80 border border-zinc-200 rounded-2xl p-4 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-bold text-sm text-zinc-950 capitalize">{calendarMeta.monthLabel}</h3>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCurrentCalendarDate(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))}
+                className="p-1.5 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg text-zinc-700 cursor-pointer"
+                title="Mês anterior"
+              >
+                <Icon name="chevron-left" className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentCalendarDate(new Date())}
+                className="px-2.5 py-1 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg text-[11px] font-semibold text-zinc-700 cursor-pointer"
+              >
+                Hoje
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentCalendarDate(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))}
+                className="p-1.5 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg text-zinc-700 cursor-pointer"
+                title="Próximo mês"
+              >
+                <Icon name="chevron-right" className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase text-zinc-400">
+            {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(d => (
+              <div key={d} className="py-1">{d}</div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-xs">
+            {Array.from({ length: calendarMeta.firstDayOfMonth }).map((_, i) => (
+              <div key={`empty-${i}`} className="h-10 rounded-lg" />
+            ))}
+            {Array.from({ length: calendarMeta.daysInMonth }).map((_, idx) => {
+              const dayNum = idx + 1;
+              const dateStr = `${calendarMeta.year}-${String(calendarMeta.month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+              const dayList = calendarMeta.interviewsByDate[dateStr] || [];
+              const isSelected = selectedCalendarDay === dateStr;
+              const isToday = dateStr === getLocalTodayStr();
+
+              return (
+                <button
+                  key={dateStr}
+                  type="button"
+                  onClick={() => setSelectedCalendarDay(dateStr)}
+                  className={`h-10 rounded-xl border flex flex-col items-center justify-center relative transition cursor-pointer ${
+                    isSelected
+                      ? 'bg-zinc-900 text-white border-zinc-900 font-bold'
+                      : dayList.length > 0
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-950 font-bold hover:bg-emerald-100'
+                        : isToday
+                          ? 'bg-white border-zinc-400 text-zinc-950 font-semibold'
+                          : 'bg-white border-zinc-200/70 text-zinc-700 hover:bg-zinc-100'
+                  }`}
+                >
+                  <span className="text-[11px] leading-none">{dayNum}</span>
+                  {dayList.length > 0 && (
+                    <span className={`text-[9px] font-extrabold leading-none mt-1 px-1 rounded ${
+                      isSelected ? 'bg-emerald-500 text-white' : 'text-emerald-700'
+                    }`}>
+                      {dayList.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="pt-3 border-t border-zinc-200 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-600">
+                Entrevistas em {selectedCalendarDay.split('-').reverse().join('/')}
+              </span>
+              <span className="text-[11px] font-bold text-zinc-500">{selectedDayInterviews.length}</span>
+            </div>
+
+            {selectedDayInterviews.length === 0 ? (
+              <p className="text-xs text-zinc-400 py-3 text-center bg-white rounded-xl border border-zinc-200/70">
+                Nenhuma entrevista neste dia para o filtro selecionado.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {selectedDayInterviews.map(item => {
+                  const intObj = interviewers.find(i => i.id === item.interviewerId);
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => onSelectCandidate && onSelectCandidate(item)}
+                      className="p-2.5 bg-white rounded-xl border border-zinc-200 hover:border-zinc-400 transition cursor-pointer space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-zinc-950 truncate">{getCandidateName(item)}</span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-zinc-100 text-zinc-800 shrink-0">
+                          {item.schedule?.time || '-'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-zinc-500 block truncate">
+                        {intObj?.name || 'Sem entrevistador'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+
       return (
         <div className="space-y-6">
           <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-5">
@@ -7533,7 +7984,7 @@ Observações: ${notesText || 'Nenhuma'}`;
               <div>
                 <h2 className="text-lg font-bold text-zinc-950">Agenda de Entrevistas</h2>
                 <p className="text-xs text-zinc-500">
-                  Acompanhe os horários agendados e agende ou reagende em cascata: data disponível, horário de 1h e entrevistador livre.
+                  Acompanhe os horários já agendados ou agende candidatos não agendados em cascata: data disponível, horário de 1h e entrevistador livre.
                 </p>
               </div>
 
@@ -7562,96 +8013,215 @@ Observações: ${notesText || 'Nenhuma'}`;
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                    <th className="p-3.5">Data & Horário</th>
-                    <th className="p-3.5">Candidato</th>
-                    <th className="p-3.5">WhatsApp</th>
-                    <th className="p-3.5">Entrevistador</th>
-                    <th className="p-3.5">Local</th>
-                    <th className="p-3.5">Status</th>
-                    <th className="p-3.5 text-right">Ação</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-200">
-                  {scheduledCandidates.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="p-8 text-center text-zinc-500 text-xs">
-                        Nenhuma entrevista agendada no momento. Clique em "Agendar Entrevista" para marcar um horário disponível.
-                      </td>
-                    </tr>
-                  ) : (
-                    scheduledCandidates.map(cand => {
-                      const cName = getCandidateName(cand);
-                      const cPhone = getCandidatePhone(cand);
-                      const spouse = cand.spouseId ? (candidates || []).find(s => s.id === cand.spouseId) : null;
-                      const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
-                      const dateFormatted = cand.schedule?.date ? cand.schedule.date.split('-').reverse().join('/') : 'Sem data';
-                      const timeFormatted = cand.schedule?.time || '';
-                      const schedStatusLabel = cand.interviewStatus === 'concluida'
-                        ? 'Concluída'
-                        : (cand.schedule?.status || 'Agendado');
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAgendaSubTab('nao_agendados')}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 ${
+                  agendaSubTab === 'nao_agendados'
+                    ? 'bg-zinc-900 text-white shadow-2xs'
+                    : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                }`}
+              >
+                <Icon name="calendar-clock" className="w-4 h-4" />
+                <span>Não Agendados ({unscheduledCandidates.length})</span>
+              </button>
 
-                      return (
-                        <tr key={cand.id} className="hover:bg-zinc-50/80">
-                          <td className="p-3.5 whitespace-nowrap">
-                            <span className="font-bold text-xs text-zinc-950 block">{dateFormatted}</span>
-                            {timeFormatted && <span className="text-[11px] text-zinc-500">{timeFormatted}</span>}
-                          </td>
-                          <td className="p-3.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                onClick={() => onSelectCandidate && onSelectCandidate(cand)}
-                                className="font-semibold text-zinc-950 cursor-pointer hover:underline"
-                              >
-                                {cName}
-                              </span>
-                              {spouse && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
-                                  <Icon name="heart" className="w-2.5 h-2.5 text-rose-600" />
-                                  <span>Casal c/ {getCandidateName(spouse).split(' ')[0]}</span>
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="p-3.5">
-                            <WhatsAppButton
-                              phone={cPhone}
-                              candidateName={cName}
-                              customMessage={`Olá ${cName}, paz do Senhor! Lembrando da sua entrevista de membresia na IBF agendada para ${dateFormatted}${timeFormatted ? ` às ${timeFormatted}` : ''}${cand.schedule?.location ? ` (${cand.schedule.location})` : ''}.`}
-                              compact
-                            />
-                          </td>
-                          <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
-                          <td className="p-3.5 text-xs text-zinc-600">{cand.schedule?.location || '-'}</td>
-                          <td className="p-3.5">
-                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                              schedStatusLabel === 'Concluída'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : schedStatusLabel === 'Reagendar' || schedStatusLabel === 'Faltou'
-                                  ? 'bg-red-100 text-red-800'
-                                  : 'bg-sky-100 text-sky-800'
-                            }`}>
-                              {schedStatusLabel}
-                            </span>
-                          </td>
-                          <td className="p-3.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => openScheduleModal(cand)}
-                              className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer"
-                            >
-                              Editar Horário
-                            </button>
+              <button
+                type="button"
+                onClick={() => setAgendaSubTab('agendados')}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 ${
+                  agendaSubTab === 'agendados'
+                    ? 'bg-zinc-900 text-white shadow-2xs'
+                    : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                }`}
+              >
+                <Icon name="calendar-check" className="w-4 h-4" />
+                <span>Já Agendados ({scheduledCandidates.length})</span>
+              </button>
+            </div>
+
+            <div className={showSideCalendar ? 'grid grid-cols-1 xl:grid-cols-12 gap-6 items-start' : ''}>
+              <div className={showSideCalendar ? 'xl:col-span-8 overflow-x-auto' : 'overflow-x-auto'}>
+                {agendaSubTab === 'nao_agendados' ? (
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                        <th className="p-3.5">Candidato</th>
+                        <th className="p-3.5">WhatsApp</th>
+                        <th className="p-3.5">Vínculo</th>
+                        <th className="p-3.5">Entrevistador</th>
+                        <th className="p-3.5">Situação</th>
+                        <th className="p-3.5 text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200">
+                      {unscheduledCandidates.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="p-8 text-center text-zinc-500 text-xs">
+                            Todos os candidatos pendentes já possuem agendamento.
                           </td>
                         </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                      ) : (
+                        unscheduledCandidates.map(cand => {
+                          const cName = getCandidateName(cand);
+                          const cPhone = getCandidatePhone(cand);
+                          const spouse = cand.spouseId ? (candidates || []).find(s => s.id === cand.spouseId) : null;
+                          const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'A definir';
+
+                          return (
+                            <tr key={cand.id} className="hover:bg-zinc-50/80">
+                              <td className="p-3.5">
+                                <span
+                                  onClick={() => onSelectCandidate && onSelectCandidate(cand)}
+                                  className="font-semibold text-zinc-950 cursor-pointer hover:underline"
+                                >
+                                  {cName}
+                                </span>
+                              </td>
+                              <td className="p-3.5">
+                                <WhatsAppButton phone={cPhone} candidateName={cName} compact />
+                              </td>
+                              <td className="p-3.5">
+                                {spouse ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
+                                    <Icon name="heart" className="w-3 h-3 text-rose-600" />
+                                    <span>{getCandidateName(spouse).split(' ')[0]}</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-zinc-400">Individual</span>
+                                )}
+                              </td>
+                              <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
+                              <td className="p-3.5">
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
+                                  Não agendado
+                                </span>
+                              </td>
+                              <td className="p-3.5 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => openScheduleModal(cand)}
+                                  className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+                                >
+                                  Agendar Horário
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                ) : (
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr class="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                        <th className="p-3.5">Data & Horário</th>
+                        <th className="p-3.5">Candidato</th>
+                        <th className="p-3.5">WhatsApp</th>
+                        <th className="p-3.5">Entrevistador</th>
+                        <th className="p-3.5">Local</th>
+                        <th className="p-3.5">Status</th>
+                        <th className="p-3.5 text-center">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200">
+                      {scheduledCandidates.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="p-8 text-center text-zinc-500 text-xs">
+                            Nenhuma entrevista agendada no momento. Acesse a aba "Não Agendados" para marcar um horário disponível.
+                          </td>
+                        </tr>
+                      ) : (
+                        scheduledCandidates.map(cand => {
+                          const cName = getCandidateName(cand);
+                          const cPhone = getCandidatePhone(cand);
+                          const spouse = cand.spouseId ? (candidates || []).find(s => s.id === cand.spouseId) : null;
+                          const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
+                          const dateFormatted = cand.schedule?.date ? cand.schedule.date.split('-').reverse().join('/') : 'Sem data';
+                          const timeFormatted = cand.schedule?.time || '';
+                          const schedStatusLabel = cand.interviewStatus === 'concluida'
+                            ? 'Concluída'
+                            : (cand.schedule?.status || 'Agendado');
+
+                          return (
+                            <tr key={cand.id} className="hover:bg-zinc-50/80">
+                              <td className="p-3.5 whitespace-nowrap">
+                                <span className="font-bold text-xs text-zinc-950 block">{dateFormatted}</span>
+                                {timeFormatted && <span className="text-[11px] text-zinc-500">{timeFormatted}</span>}
+                              </td>
+                              <td className="p-3.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    onClick={() => onSelectCandidate && onSelectCandidate(cand)}
+                                    className="font-semibold text-zinc-950 cursor-pointer hover:underline"
+                                  >
+                                    {cName}
+                                  </span>
+                                  {spouse && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                                      <Icon name="heart" className="w-2.5 h-2.5 text-rose-600" />
+                                      <span>{getCandidateName(spouse).split(' ')[0]}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="p-3.5">
+                                <WhatsAppButton
+                                  phone={cPhone}
+                                  candidateName={cName}
+                                  customMessage={`Olá ${cName}, paz do Senhor! Lembrando da sua entrevista de membresia na IBF agendada para ${dateFormatted}${timeFormatted ? ` às ${timeFormatted}` : ''}${cand.schedule?.location ? ` (${cand.schedule.location})` : ''}.`}
+                                  compact
+                                />
+                              </td>
+                              <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
+                              <td className="p-3.5 text-xs text-zinc-600">{cand.schedule?.location || '-'}</td>
+                              <td className="p-3.5">
+                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                  schedStatusLabel === 'Concluída'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : schedStatusLabel === 'Reagendar' || schedStatusLabel === 'Faltou'
+                                      ? 'bg-red-100 text-red-800'
+                                      : 'bg-sky-100 text-sky-800'
+                                }`}>
+                                  {schedStatusLabel}
+                                </span>
+                              </td>
+                              <td className="p-3.5 text-center whitespace-nowrap">
+                                <div className="inline-flex items-center justify-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveToUnscheduled(cand)}
+                                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold rounded-lg transition cursor-pointer"
+                                  >
+                                    Remarcar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openScheduleModal(cand)}
+                                    title="Editar Horário"
+                                    aria-label="Editar Horário"
+                                    className="p-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 hover:text-zinc-950 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
+                                  >
+                                    <Icon name="edit-2" className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              {showSideCalendar && (
+                <div className="xl:col-span-4">
+                  {renderCalendarPanel()}
+                </div>
+              )}
             </div>
           </div>
 
@@ -7770,15 +8340,40 @@ Observações: ${notesText || 'Nenhuma'}`;
                   {schedDate && (
                     <div>
                       <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                        2. Horário Disponível (Blocos de 1h)
+                        2. Entrevistador Disponível
+                      </label>
+                      {lockedInterviewerId ? (
+                        <div className="w-full px-3.5 py-2.5 bg-zinc-100 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-800">
+                          {interviewers.find(i => i.id === lockedInterviewerId)?.name || 'Você'}
+                        </div>
+                      ) : (
+                        <select
+                          required
+                          value={schedInterviewerId}
+                          onChange={(e) => {
+                            setSchedInterviewerId(e.target.value);
+                            setSchedTime('');
+                          }}
+                          className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer"
+                        >
+                          <option value="">Escolha um entrevistador...</option>
+                          {availableCascadeInterviewers.map(int => (
+                            <option key={int.id} value={int.id}>{int.name}</option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
+
+                  {schedDate && (lockedInterviewerId || schedInterviewerId) && (
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                        3. Horário Disponível (Blocos de 1h)
                       </label>
                       <select
                         required
                         value={schedTime}
-                        onChange={(e) => {
-                          setSchedTime(e.target.value);
-                          if (!lockedInterviewerId) setSchedInterviewerId('');
-                        }}
+                        onChange={(e) => setSchedTime(e.target.value)}
                         className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer"
                       >
                         <option value="">Escolha um horário disponível...</option>
@@ -7792,31 +8387,6 @@ Observações: ${notesText || 'Nenhuma'}`;
                           );
                         })}
                       </select>
-                    </div>
-                  )}
-
-                  {schedDate && schedTime && (
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                        3. Entrevistador Disponível
-                      </label>
-                      {lockedInterviewerId ? (
-                        <div className="w-full px-3.5 py-2.5 bg-zinc-100 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-800">
-                          {interviewers.find(i => i.id === lockedInterviewerId)?.name || 'Você'}
-                        </div>
-                      ) : (
-                        <select
-                          required
-                          value={schedInterviewerId}
-                          onChange={(e) => setSchedInterviewerId(e.target.value)}
-                          className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer"
-                        >
-                          <option value="">Escolha um entrevistador...</option>
-                          {availableCascadeInterviewers.map(int => (
-                            <option key={int.id} value={int.id}>{int.name}</option>
-                          ))}
-                        </select>
-                      )}
                     </div>
                   )}
 
@@ -7841,30 +8411,6 @@ Observações: ${notesText || 'Nenhuma'}`;
                       </label>
                     </div>
                   )}
-
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Local / Link</label>
-                    <input
-                      type="text"
-                      value={schedLocation}
-                      onChange={(e) => setSchedLocation(e.target.value)}
-                      placeholder="Ex: Sala 01 - Presencial ou Google Meet"
-                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Status do Agendamento</label>
-                    <select
-                      value={schedStatus}
-                      onChange={(e) => setSchedStatus(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer"
-                    >
-                      <option value="Agendado">Agendado</option>
-                      <option value="Reagendar">Reagendar</option>
-                      <option value="Faltou">Faltou</option>
-                    </select>
-                  </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-zinc-700 mb-1">Observações</label>
