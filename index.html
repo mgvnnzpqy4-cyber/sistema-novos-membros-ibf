@@ -519,7 +519,7 @@
 
       useEffect(() => {
         if (currentUser?.role === 'organizador') {
-          setAdminTab('agenda');
+          setAdminTab('organizer_dashboard');
         } else if (currentUser?.role === 'admin') {
           setAdminTab('dashboard');
         }
@@ -1558,32 +1558,61 @@
 
       const stats = useMemo(() => {
         const total = candidates.length;
-        const approved = candidates.filter(c => (c.evaluation || '').startsWith('Aprovado')).length;
-        const pending = candidates.filter(c => c.interviewStatus !== 'concluida' || !c.evaluation || c.evaluation === 'Aguardando Entrevista').length;
-        const pct = total > 0 ? Math.round((approved / total) * 100) : 0;
-        return { total, approved, pending, pct };
+        const completed = candidates.filter(c => c.interviewStatus === 'concluida').length;
+        const scheduled = candidates.filter(
+          c => c.interviewStatus !== 'concluida' && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou'
+        ).length;
+        const awaitingSchedule = candidates.filter(
+          c => c.interviewStatus !== 'concluida' && (!c.schedule?.date || c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou')
+        ).length;
+        const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+        return { total, scheduled, awaitingSchedule, completed, pct };
       }, [candidates]);
 
       const filteredCandidates = useMemo(() => {
         return candidates.filter(c => {
           const name = getCandidateName(c).toLowerCase();
-          const phone = (c.answers?.['q-telefone'] || '').toLowerCase();
+          const phone = getCandidatePhone(c).toLowerCase();
           if (!name.includes(searchTerm.toLowerCase()) && !phone.includes(searchTerm.toLowerCase())) return false;
-          if (statusFilter !== 'todos') {
-            if (statusFilter === 'aprovados' && !((c.evaluation || '').startsWith('Aprovado'))) return false;
-            if (statusFilter === 'pendentes' && c.interviewStatus === 'concluida') return false;
-          }
+
+          const isCompleted = c.interviewStatus === 'concluida';
+          const isScheduled = !isCompleted && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou';
+          const isAwaiting = !isCompleted && !isScheduled;
+
+          if (statusFilter === 'realizadas' && !isCompleted) return false;
+          if (statusFilter === 'agendados' && !isScheduled) return false;
+          if (statusFilter === 'aguardando' && !isAwaiting) return false;
           return true;
         });
       }, [candidates, searchTerm, statusFilter]);
+
+      const getOrganizerScheduleBadge = (cand) => {
+        if (cand.interviewStatus === 'concluida') {
+          return {
+            label: 'Entrevista Realizada',
+            className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-emerald-100 text-emerald-800 border border-emerald-200 shadow-2xs'
+          };
+        }
+        if (cand.schedule?.date && cand.schedule?.status !== 'Reagendar' && cand.schedule?.status !== 'Faltou') {
+          const dateBr = cand.schedule.date.split('-').reverse().join('/');
+          return {
+            label: `Agendado (${dateBr}${cand.schedule.time ? ` às ${cand.schedule.time}` : ''})`,
+            className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-sky-100 text-sky-800 border border-sky-200 shadow-2xs'
+          };
+        }
+        return {
+          label: cand.schedule?.status === 'Reagendar' || cand.schedule?.status === 'Faltou' ? 'Reagendar' : 'Aguardando Agendamento',
+          className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-amber-100 text-amber-800 border border-amber-200 shadow-2xs'
+        };
+      };
 
       return (
         <div className="space-y-6">
           <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 block">Dashboard do Organizador</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-blue-600 block">Dashboard do Organizador</span>
               <h1 className="text-xl font-bold text-zinc-950 mt-0.5">{activeClass?.name}</h1>
-              <p className="text-xs text-zinc-500 mt-0.5">Visão geral simplificada e acompanhamento das inscrições e agenda.</p>
+              <p className="text-xs text-zinc-500 mt-0.5">Acompanhamento de inscrições, agendamentos e evolução das entrevistas.</p>
             </div>
             
             <div className="flex items-center gap-2 bg-zinc-100 p-1 rounded-xl">
@@ -1612,44 +1641,72 @@
 
           {organizerTab === 'dashboard' ? (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Total Inscritos</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div
+                  onClick={() => setStatusFilter('todos')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    statusFilter === 'todos' ? 'border-zinc-900 ring-1 ring-zinc-900' : 'border-zinc-200 hover:border-zinc-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Inscritos</span>
                   <span className="text-3xl font-extrabold text-zinc-950 block">{stats.total}</span>
-                  <span className="text-xs text-zinc-500">Candidatos cadastrados</span>
+                  <span className="text-xs text-zinc-500">Total cadastrados na turma</span>
                 </div>
-                <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">Aprovados</span>
-                  <span className="text-3xl font-extrabold text-emerald-700 block">{stats.approved}</span>
-                  <span className="text-xs text-zinc-500">Aprovados no processo</span>
+
+                <div
+                  onClick={() => setStatusFilter('agendados')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    statusFilter === 'agendados' ? 'border-sky-600 ring-1 ring-sky-600' : 'border-zinc-200 hover:border-sky-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-sky-600">Agendados</span>
+                  <span className="text-3xl font-extrabold text-sky-700 block">{stats.scheduled}</span>
+                  <span className="text-xs text-zinc-500">Com data e horário marcados</span>
                 </div>
-                <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-600">Pendentes</span>
-                  <span className="text-3xl font-extrabold text-amber-600 block">{stats.pending}</span>
-                  <span className="text-xs text-zinc-500">Aguardando conclusão</span>
+
+                <div
+                  onClick={() => setStatusFilter('aguardando')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    statusFilter === 'aguardando' ? 'border-amber-600 ring-1 ring-amber-600' : 'border-zinc-200 hover:border-amber-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-600">Aguardando Agendamento</span>
+                  <span className="text-3xl font-extrabold text-amber-600 block">{stats.awaitingSchedule}</span>
+                  <span className="text-xs text-zinc-500">Pendentes de marcar horário</span>
+                </div>
+
+                <div
+                  onClick={() => setStatusFilter('realizadas')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    statusFilter === 'realizadas' ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-zinc-200 hover:border-emerald-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">Entrevistas Realizadas</span>
+                  <span className="text-3xl font-extrabold text-emerald-700 block">{stats.completed}</span>
+                  <span className="text-xs text-zinc-500">Entrevistas já concluídas</span>
                 </div>
               </div>
 
-              {/* Termômetro */}
+              {/* Termômetro de Entrevistas */}
               <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
                       <Icon name="thermometer" className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="font-bold text-sm text-zinc-950">Termômetro de Aprovação</h3>
-                      <p className="text-xs text-zinc-500">Percentual de candidatos aprovados</p>
+                      <h3 className="font-bold text-sm text-zinc-950">Termômetro de Entrevistas</h3>
+                      <p className="text-xs text-zinc-500">Progresso de entrevistas realizadas em relação ao total de inscritos</p>
                     </div>
                   </div>
-                  <span className="text-xl font-extrabold text-emerald-700">{stats.pct}%</span>
+                  <span className="text-xl font-extrabold text-blue-700">{stats.pct}%</span>
                 </div>
                 <div className="w-full bg-zinc-100 h-4 rounded-full overflow-hidden p-0.5 border border-zinc-200">
-                  <div className="bg-emerald-600 h-full rounded-full transition-all duration-500" style={{ width: `${stats.pct}%` }} />
+                  <div className="bg-blue-600 h-full rounded-full transition-all duration-500" style={{ width: `${stats.pct}%` }} />
                 </div>
-                <div className="flex items-center justify-between text-xs text-zinc-500 font-medium">
-                  <span>{stats.approved} aprovados de {stats.total} total</span>
-                  <span>{stats.pending} pendências</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 font-medium">
+                  <span>{stats.completed} entrevistas realizadas de {stats.total} inscritos</span>
+                  <span>{stats.scheduled} agendados • {stats.awaitingSchedule} aguardando agendamento</span>
                 </div>
               </div>
 
@@ -1658,7 +1715,7 @@
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-bold text-base text-zinc-950">Lista de Inscritos ({filteredCandidates.length})</h3>
-                    <p className="text-xs text-zinc-500">Acompanhe os cadastros e entre em contato via WhatsApp.</p>
+                    <p className="text-xs text-zinc-500">Acompanhe a situação de agendamento e entre em contato via WhatsApp.</p>
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -1677,9 +1734,10 @@
                       onChange={(e) => setStatusFilter(e.target.value)}
                       className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer"
                     >
-                      <option value="todos">Todos</option>
-                      <option value="aprovados">Aprovados</option>
-                      <option value="pendentes">Pendentes</option>
+                      <option value="todos">Todos ({stats.total})</option>
+                      <option value="agendados">Agendados ({stats.scheduled})</option>
+                      <option value="aguardando">Aguardando Agendamento ({stats.awaitingSchedule})</option>
+                      <option value="realizadas">Entrevistas Realizadas ({stats.completed})</option>
                     </select>
                   </div>
                 </div>
@@ -1691,7 +1749,7 @@
                         <th className="p-3.5">Candidato</th>
                         <th className="p-3.5">WhatsApp</th>
                         <th className="p-3.5">Entrevistador</th>
-                        <th className="p-3.5">Status</th>
+                        <th className="p-3.5">Situação</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200">
@@ -1705,7 +1763,7 @@
                           const photo = getCandidatePhoto(cand, questions);
                           const phone = getCandidatePhone(cand);
                           const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
-                          const evalText = cand.evaluation || 'Aguardando Entrevista';
+                          const badge = getOrganizerScheduleBadge(cand);
 
                           return (
                             <tr key={cand.id} className="hover:bg-zinc-50/80">
@@ -1716,7 +1774,10 @@
                                   ) : (
                                     <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">{name.slice(0, 2).toUpperCase()}</div>
                                   )}
-                                  <span className="font-semibold text-zinc-950">
+                                  <span
+                                    onClick={() => setSelectedCandidateDetail(cand)}
+                                    className="font-semibold text-zinc-950 cursor-pointer hover:underline"
+                                  >
                                     {name}
                                   </span>
                                 </div>
@@ -1726,7 +1787,7 @@
                               </td>
                               <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
                               <td className="p-3.5">
-                                <span className={getEvaluationBadgeClass(evalText)}>{evalText}</span>
+                                <span className={badge.className}>{badge.label}</span>
                               </td>
                             </tr>
                           );
@@ -1747,6 +1808,7 @@
               currentCalendarDate={currentCalendarDate}
               setCurrentCalendarDate={setCurrentCalendarDate}
               onSelectCandidate={(c) => setSelectedCandidateDetail(c)}
+              showSideCalendar={true}
             />
           )}
 
@@ -3466,7 +3528,9 @@
       const [formsSubTab, setFormsSubTab] = useState('inscricao');
       const [candidateToDelete, setCandidateToDelete] = useState(null);
       const [showAttendanceQrModal, setShowAttendanceQrModal] = useState(false);
-      const [collapsedKanbanCols, setCollapsedKanbanCols] = useState({});
+      const [expandedKanbanCols, setExpandedKanbanCols] = useState({});
+      const [draggedKanbanCandId, setDraggedKanbanCandId] = useState(null);
+      const [dragOverKanbanCol, setDragOverKanbanCol] = useState(null);
       const [agendaViewMode, setAgendaViewMode] = useState('lista');
       const [editingAdminLesson, setEditingAdminLesson] = useState(null);
       const [editAdminLessonNumber, setEditAdminLessonNumber] = useState(1);
@@ -3494,12 +3558,64 @@
       };
 
       const toggleKanbanCol = (colKey) => {
-        setCollapsedKanbanCols(prev => ({ ...prev, [colKey]: !prev[colKey] }));
+        setExpandedKanbanCols(prev => ({ ...prev, [colKey]: !prev[colKey] }));
+      };
+
+      const allKanbanColKeys = useMemo(() => {
+        return ['unassigned', ...(interviewers || []).map(i => `int-${i.id}`), 'reschedule'];
+      }, [interviewers]);
+
+      const areAllKanbanColsExpanded = useMemo(() => {
+        return allKanbanColKeys.length > 0 && allKanbanColKeys.every(k => !!expandedKanbanCols[k]);
+      }, [allKanbanColKeys, expandedKanbanCols]);
+
+      const handleKanbanDropOnColumn = async (targetColKey, candIdParam) => {
+        const candId = candIdParam || draggedKanbanCandId;
+        setDraggedKanbanCandId(null);
+        setDragOverKanbanCol(null);
+        if (!candId) return;
+
+        const cand = candidates.find(c => c.id === candId);
+        if (!cand) return;
+
+        if (targetColKey === 'unassigned') {
+          await saveCandidate({
+            ...cand,
+            interviewerId: '',
+            schedule: null
+          });
+          showToast(`${getCandidateName(cand)} movido para Aguardando direcionamento (sem entrevistador e sem agendamento).`);
+        } else if (targetColKey.startsWith('int-')) {
+          const newIntId = targetColKey.replace('int-', '');
+          const intObj = interviewers.find(i => i.id === newIntId);
+          if (!cand.schedule?.date || cand.schedule?.status === 'Reagendar' || cand.schedule?.status === 'Faltou') {
+            showToast(`Para atribuir a ${intObj?.name || 'um entrevistador'}, agende primeiro uma data e horário na Agenda.`, 'error');
+            return;
+          }
+          await saveCandidate({
+            ...cand,
+            interviewerId: newIntId,
+            schedule: cand.schedule
+          });
+          showToast(`${getCandidateName(cand)} atribuído para ${intObj?.name || 'entrevistador'}!`);
+        } else if (targetColKey === 'reschedule') {
+          await saveCandidate({
+            ...cand,
+            interviewerId: '',
+            schedule: {
+              ...(cand.schedule || { date: '', time: '', location: 'Presencial', notes: '' }),
+              date: '',
+              time: '',
+              status: 'Reagendar'
+            }
+          });
+          showToast(`${getCandidateName(cand)} movido para Reagendar / Faltou (sem entrevistador atribuído).`);
+        }
       };
 
       useEffect(() => {
-        if (isOrganizerRole && adminTab !== 'agenda') {
-          setAdminTab('agenda');
+        if (isOrganizerRole && adminTab !== 'organizer_dashboard') {
+          setAdminTab('organizer_dashboard');
         }
       }, [isOrganizerRole, adminTab]);
 
@@ -3577,36 +3693,27 @@
           };
 
           const rows = [];
-          const pushCandidates = (list, categoryLabel, getDetail) => {
+          const pushCandidates = (list, categoryLabel) => {
             list.forEach((c) => {
               rows.push([
                 String(rows.length + 1),
                 getCandidateFullName(c),
                 getCandidatePhone(c) || 'Não informado',
-                categoryLabel,
-                getDetail(c)
+                categoryLabel
               ]);
             });
           };
 
           if (pendingPdfType === 'todos' || pendingPdfType === 'batismo') {
-            pushCandidates(pendingBreakdown.baptism, 'Batismo', (c) => {
-              const batEntry = Object.entries(c.answers || {}).find(([k, v]) => {
-                if (!v || typeof v === 'object') return false;
-                const qObj = questions.find(q => q.id === k);
-                const lbl = (qObj ? qObj.label : k).toLowerCase();
-                return lbl.includes('batizad') || lbl.includes('batismo') || lbl.includes('imers');
-              });
-              return batEntry ? String(batEntry[1]) : (c.evaluation || 'Pendente');
-            });
+            pushCandidates(pendingBreakdown.baptism, 'Batismo');
           }
 
           if (pendingPdfType === 'todos' || pendingPdfType === 'discipulado') {
-            pushCandidates(pendingBreakdown.discipleship, 'Discipulado', (c) => c.evaluation || 'Aprovado: Discipulado');
+            pushCandidates(pendingBreakdown.discipleship, 'Discipulado');
           }
 
           if (pendingPdfType === 'todos' || pendingPdfType === 'reagendar') {
-            pushCandidates(pendingBreakdown.rescheduling, 'Remarcação / Falta', (c) => c.schedule?.notes || c.schedule?.status || 'Reagendar');
+            pushCandidates(pendingBreakdown.rescheduling, 'Remarcação / Falta');
           }
 
           const buildDoc = (imgData) => {
@@ -3640,8 +3747,8 @@
             doc.autoTable({
               startY: 32,
               margin: { left: 14, right: 14, bottom: 20 },
-              head: [['Nº', 'CANDIDATO', 'WHATSAPP / TELEFONE', 'TIPO DE PENDÊNCIA', 'DETALHE / STATUS']],
-              body: rows.length > 0 ? rows : [['-', 'Nenhum caso pendente encontrado para este filtro.', '', '', '']],
+              head: [['Nº', 'CANDIDATO', 'WHATSAPP / TELEFONE', 'TIPO DE PENDÊNCIA']],
+              body: rows.length > 0 ? rows : [['-', 'Nenhum caso pendente encontrado para este filtro.', '', '']],
               theme: 'grid',
               styles: {
                 font: 'helvetica',
@@ -3662,11 +3769,10 @@
                 fillColor: [255, 251, 235]
               },
               columnStyles: {
-                0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
-                1: { cellWidth: 54, fontStyle: 'bold' },
-                2: { cellWidth: 36 },
-                3: { cellWidth: 36, fontStyle: 'bold' },
-                4: { cellWidth: 44 }
+                0: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
+                1: { cellWidth: 74, fontStyle: 'bold' },
+                2: { cellWidth: 46 },
+                3: { cellWidth: 48, fontStyle: 'bold' }
               }
             });
 
@@ -3721,14 +3827,34 @@
         ]);
         const pendingCases = pendingSet.size;
 
-        return { total, approved, reproved, pendingCases };
+        const completedInterviews = candidates.filter(c => c.interviewStatus === 'concluida').length;
+        const scheduledInterviews = candidates.filter(
+          c => c.interviewStatus !== 'concluida' && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou'
+        ).length;
+        const awaitingScheduleInterviews = candidates.filter(
+          c => c.interviewStatus !== 'concluida' && (!c.schedule?.date || c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou')
+        ).length;
+        const interviewPct = total > 0 ? Math.round((completedInterviews / total) * 100) : 0;
+
+        return {
+          total,
+          approved,
+          reproved,
+          pendingCases,
+          completedInterviews,
+          scheduledInterviews,
+          awaitingScheduleInterviews,
+          interviewPct
+        };
       }, [candidates, pendingBreakdown, lessons, activeClass]);
 
       const filteredCandidates = useMemo(() => {
-        const list = candidates.filter(c => {
+        const list = (candidates || []).filter(c => {
           const name = getCandidateName(c).toLowerCase();
-          const phone = (c.answers?.['q-telefone'] || '').toLowerCase();
-          if (!name.includes(searchTerm.toLowerCase()) && !phone.includes(searchTerm.toLowerCase())) return false;
+          const phone = getCandidatePhone(c).toLowerCase();
+          if (searchTerm.trim() && !name.includes(searchTerm.toLowerCase()) && !phone.includes(searchTerm.toLowerCase())) {
+            return false;
+          }
           if (coupleFilter === 'casais' && !c.isCouple) return false;
           if (coupleFilter === 'individuais' && c.isCouple) return false;
           if (interviewerFilter !== 'todos' && c.interviewerId !== interviewerFilter) return false;
@@ -3736,112 +3862,145 @@
           const { totalCompiled, percent: pct } = calculateAttendanceStats(c, lessons);
           const thresh = activeClass?.attendanceThreshold ?? 60;
           const isLow = totalCompiled > 0 && pct < thresh;
-          const evalFinal = isLow && !c.attendanceJustified ? 'Reprovado por Falta' : (c.evaluation || '');
+          const evalFinal = isLow && !c.attendanceJustified ? 'Reprovado por Falta' : (c.evaluation || 'Aguardando Entrevista');
 
-          if (statusFilter !== 'todos') {
-            if (statusFilter === 'aprovados' && !evalFinal.startsWith('Aprovado')) return false;
-            if (statusFilter === 'reprovados' && !evalFinal.startsWith('Reprovado')) return false;
-            if (statusFilter === 'pendentes' && c.interviewStatus !== 'pendente') return false;
-          }
+          if (statusFilter === 'aprovados' && !evalFinal.startsWith('Aprovado')) return false;
+          if (statusFilter === 'reprovados' && !evalFinal.startsWith('Reprovado')) return false;
+          if (statusFilter === 'pendentes' && (evalFinal.startsWith('Aprovado') || evalFinal.startsWith('Reprovado'))) return false;
+
           return true;
         });
 
         list.sort((a, b) => {
-          const nameA = getCandidateName(a);
-          const nameB = getCandidateName(b);
-          const dateA = new Date(a.createdAt || 0);
-          const dateB = new Date(b.createdAt || 0);
-          if (sortBy === 'az') return nameA.localeCompare(nameB);
-          if (sortBy === 'za') return nameB.localeCompare(nameA);
-          if (sortBy === 'antigas') return dateA - dateB;
-          return dateB - dateA;
+          if (sortBy === 'az') return getCandidateName(a).localeCompare(getCandidateName(b));
+          if (sortBy === 'za') return getCandidateName(b).localeCompare(getCandidateName(a));
+          if (sortBy === 'antigas') return (a.createdAt || '').localeCompare(b.createdAt || '');
+          return (b.createdAt || '').localeCompare(a.createdAt || '');
         });
 
         return list;
-      }, [candidates, searchTerm, coupleFilter, interviewerFilter, statusFilter, sortBy]);
+      }, [candidates, searchTerm, coupleFilter, interviewerFilter, statusFilter, sortBy, lessons, activeClass]);
 
-      const handleAddRegistrationQuestion = async (e) => {
-        e.preventDefault();
-        if (!newQLabel.trim()) return;
-        const opts = newQType === 'select' ? newQOptions.split(',').map(s => s.trim()).filter(Boolean) : [];
-        await saveQuestion({
-          id: `q-${Date.now()}`,
-          label: newQLabel.trim(),
-          type: newQType,
-          required: newQRequired,
-          options: opts,
-          isCore: false,
-          order: questions.length
-        });
-        setNewQLabel('');
-        showToast('Pergunta de inscrição adicionada!');
-      };
-
-      const handleAddInterviewQuestion = async (e) => {
-        e.preventDefault();
-        if (!newIQLabel.trim()) return;
-        const opts = newIQType === 'select' ? newIQOptions.split(',').map(s => s.trim()).filter(Boolean) : [];
-        await saveInterviewQuestion({
-          id: `iq-${Date.now()}`,
-          label: newIQLabel.trim(),
-          type: newIQType,
-          required: newIQRequired,
-          options: opts,
-          order: interviewQuestions.length
-        });
-        setNewIQLabel('');
-        showToast('Critério de entrevista adicionado!');
-      };
+      if (isOrganizerRole) {
+        return (
+          <OrganizerDashboardView
+            activeClass={activeClass}
+            classes={classes}
+            setActiveClassId={setActiveClassId}
+            candidates={candidates}
+            questions={questions}
+            interviewers={interviewers}
+            saveCandidate={saveCandidate}
+            showToast={showToast}
+            onOpenLightbox={onOpenLightbox}
+          />
+        );
+      }
 
       return (
         <div className="space-y-6">
-          {isAdminRole && (
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 bg-white border border-zinc-200 rounded-2xl p-2 shadow-sm no-print">
-              {[
-                { id: 'dashboard', label: 'Dashboard e Inscrições', icon: 'bar-chart-3' },
-                { id: 'aulas', label: 'Aulas e Chamada', icon: 'check-square' },
-                { id: 'agenda', label: 'Agenda', icon: 'calendar' },
-                { id: 'formulario', label: 'Formulários e Perguntas', icon: 'file-text' },
-                { id: 'turmas', label: 'Gerenciar Turmas', icon: 'layers' },
-                { id: 'usuarios', label: 'Usuários', icon: 'users' },
-                { id: 'relatorio', label: 'Relatórios', icon: 'printer' }
-              ].map(tab => {
-                const active = adminTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setAdminTab(tab.id)}
-                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-                      active ? 'bg-zinc-900 text-white shadow-xs' : 'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
-                    }`}
-                  >
-                    <Icon name={tab.icon} className="w-4 h-4" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
+          {/* Barra de Link de Autocadastro */}
+          <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:px-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 no-print">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                <Icon name="link-2" className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                    Link Público de Autocadastro
+                  </span>
+                  <span className="text-[11px] font-semibold text-zinc-500">({activeClass?.name})</span>
+                </div>
+                <p className="text-xs text-zinc-600 truncate font-mono mt-0.5">
+                  {getSelfRegUrl(activeClass?.id)}
+                </p>
+              </div>
             </div>
-          )}
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => copySelfRegLink(activeClass?.id)}
+                className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Icon name="copy" className="w-3.5 h-3.5" />
+                <span>Copiar Link</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenPublicSelfReg}
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Icon name="external-link" className="w-3.5 h-3.5" />
+                <span>Abrir Página de Inscrição</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Menu Principal de Abas do Administrador */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 bg-white border border-zinc-200 rounded-2xl p-2 shadow-sm no-print">
+            {[
+              { id: 'dashboard', label: 'Dashboard & Inscrições', icon: 'bar-chart-3' },
+              { id: 'agenda', label: 'Agenda & Kanban', icon: 'calendar' },
+              { id: 'aulas', label: `Aulas & Frequência (${lessons.length})`, icon: 'book-open' },
+              { id: 'formulario', label: 'Formulários', icon: 'file-text' },
+              { id: 'turmas', label: `Turmas (${classes.length})`, icon: 'layers' },
+              { id: 'usuarios', label: `Equipe & Usuários (${users.length})`, icon: 'users' },
+              { id: 'relatorio', label: 'Relatórios & PDF', icon: 'printer' }
+            ].map(tab => {
+              const active = adminTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAdminTab(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                    active ? 'bg-zinc-900 text-white shadow-xs' : 'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                  }`}
+                >
+                  <Icon name={tab.icon} className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
 
           {adminTab === 'dashboard' && (
             <div className="space-y-6">
+              {/* Cards de Resumo */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Total de Inscritos</span>
+                <div
+                  onClick={() => setStatusFilter('todos')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    statusFilter === 'todos' ? 'border-zinc-900 ring-1 ring-zinc-900' : 'border-zinc-200 hover:border-zinc-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Total Inscritos</span>
                   <span className="text-3xl font-extrabold text-zinc-950 block">{stats.total}</span>
-                  <span className="text-xs text-zinc-500">Candidatos na turma {activeClass?.name}</span>
+                  <span className="text-xs text-zinc-500">Cadastrados em {activeClass?.name}</span>
                 </div>
 
-                <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-1">
+                <div
+                  onClick={() => setStatusFilter('aprovados')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    statusFilter === 'aprovados' ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-zinc-200 hover:border-emerald-400'
+                  }`}
+                >
                   <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">Aprovados</span>
                   <span className="text-3xl font-extrabold text-emerald-700 block">{stats.approved}</span>
-                  <span className="text-xs text-zinc-500">Aprovados e encaminhados</span>
+                  <span className="text-xs text-zinc-500">Aptos / Batismo / Discipulado</span>
                 </div>
 
-                <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-sm space-y-1">
+                <div
+                  onClick={() => setStatusFilter('reprovados')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    statusFilter === 'reprovados' ? 'border-red-600 ring-1 ring-red-600' : 'border-zinc-200 hover:border-red-400'
+                  }`}
+                >
                   <span className="text-xs font-bold uppercase tracking-wider text-red-600">Reprovados</span>
-                  <span className="text-3xl font-extrabold text-red-600 block">{stats.reproved}</span>
-                  <span className="text-xs text-zinc-500">Não aptos no momento</span>
+                  <span className="text-3xl font-extrabold text-red-700 block">{stats.reproved}</span>
+                  <span className="text-xs text-zinc-500">Por entrevista ou baixa frequência</span>
                 </div>
 
                 <div 
@@ -3857,585 +4016,174 @@
                 </div>
               </div>
 
-              {/* Termômetro de Aprovação Ocupando a Largura da Tela */}
+              {/* Termômetro de Entrevistas (igual ao perfil Organizador) */}
               <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
                       <Icon name="thermometer" className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="font-bold text-sm text-zinc-950">Termômetro de Aprovação da Turma</h3>
-                      <p className="text-xs text-zinc-500">Percentual de candidatos aprovados em relação ao total de inscritos</p>
+                      <h3 className="font-bold text-sm text-zinc-950">Termômetro de Entrevistas</h3>
+                      <p className="text-xs text-zinc-500">Progresso de entrevistas realizadas em relação ao total de inscritos</p>
                     </div>
                   </div>
-                  <span className="text-xl font-extrabold text-emerald-700">
-                    {stats.total > 0 ? Math.round((stats.approved / stats.total) * 100) : 0}%
-                  </span>
+                  <span className="text-xl font-extrabold text-blue-700">{stats.interviewPct}%</span>
                 </div>
                 <div className="w-full bg-zinc-100 h-4 rounded-full overflow-hidden p-0.5 border border-zinc-200">
-                  <div 
-                    className="bg-emerald-600 h-full rounded-full transition-all duration-500" 
-                    style={{ width: `${stats.total > 0 ? Math.round((stats.approved / stats.total) * 100) : 0}%` }} 
-                  />
+                  <div className="bg-blue-600 h-full rounded-full transition-all duration-500" style={{ width: `${stats.interviewPct}%` }} />
                 </div>
-                <div className="flex items-center justify-between text-xs text-zinc-500 font-medium">
-                  <span>{stats.approved} aprovados de {stats.total} total</span>
-                  <span>{stats.reproved} reprovados • {stats.pendingCases} pendências</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 font-medium">
+                  <span>{stats.completedInterviews} entrevistas realizadas de {stats.total} inscritos</span>
+                  <span>{stats.scheduledInterviews} agendados • {stats.awaitingScheduleInterviews} aguardando agendamento</span>
                 </div>
               </div>
 
               <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-5">
-                <div className="flex items-center gap-2 border-b border-zinc-200 pb-3">
-                  <button
-                    onClick={() => setDashboardSubTab('inscricoes')}
-                    className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 ${
-                      dashboardSubTab === 'inscricoes' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-100'
-                    }`}
-                  >
-                    <Icon name="users" className="w-4 h-4" />
-                    <span>Lista de Inscrições</span>
-                  </button>
-                  <button
-                    onClick={() => setDashboardSubTab('kanban')}
-                    className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 ${
-                      dashboardSubTab === 'kanban' ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-100'
-                    }`}
-                  >
-                    <Icon name="columns" className="w-4 h-4" />
-                    <span>Visualização em Kanban</span>
-                  </button>
-                </div>
-
-                {dashboardSubTab === 'inscricoes' ? (
-                  <div className="space-y-4">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                      <div>
-                        <h2 className="text-lg font-bold text-zinc-950">Gerenciamento de Inscrições ({filteredCandidates.length})</h2>
-                        <p className="text-xs text-zinc-500">Filtre por entrevistadores, status ou tipo de casal.</p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative">
-                          <Icon name="search" className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            placeholder="Buscar nome..."
-                            className="w-40 pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-zinc-900"
-                          />
-                        </div>
-
-                        <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                          <option value="recentes">Mais Recentes</option>
-                          <option value="antigas">Mais Antigas</option>
-                          <option value="az">Nome (A-Z)</option>
-                          <option value="za">Nome (Z-A)</option>
-                        </select>
-
-                        <select value={coupleFilter} onChange={(e) => setCoupleFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                          <option value="todos">Todos</option>
-                          <option value="casais">Somente Casais</option>
-                          <option value="individuais">Somente Individuais</option>
-                        </select>
-
-                        <select value={interviewerFilter} onChange={(e) => setInterviewerFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                          <option value="todos">Todos os Entrevistadores</option>
-                          {interviewers.map(int => (
-                            <option key={int.id} value={int.id}>{int.name}</option>
-                          ))}
-                        </select>
-
-                        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                          <option value="todos">Todos os Status</option>
-                          <option value="aprovados">Aprovados</option>
-                          <option value="reprovados">Reprovados</option>
-                          <option value="pendentes">Pendentes</option>
-                        </select>
-                      </div>
+                <div className="space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-lg font-bold text-zinc-950">Gerenciamento de Inscrições ({filteredCandidates.length})</h2>
+                      <p className="text-xs text-zinc-500">Filtre por entrevistadores, status ou tipo de casal.</p>
                     </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse text-sm">
-                        <thead>
-                          <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                            <th className="p-3.5">Candidato</th>
-                            <th className="p-3.5">WhatsApp</th>
-                            <th className="p-3.5">Entrevistador</th>
-                            <th className="p-3.5">Vínculo Casal</th>
-                            {!isOrganizerRole && <th className="p-3.5">Parecer / Status</th>}
-                            <th className="p-3.5 text-right">Ação</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-200">
-                          {filteredCandidates.length === 0 ? (
-                            <tr>
-                              <td colSpan={isOrganizerRole ? 5 : 6} className="p-8 text-center text-zinc-500 text-xs">Nenhum candidato encontrado.</td>
-                            </tr>
-                          ) : (
-                            filteredCandidates.map(cand => {
-                              const name = getCandidateName(cand);
-                              const photo = getCandidatePhoto(cand, questions);
-                              const phone = getCandidatePhone(cand);
-                              const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
-                              const spouse = cand.spouseId ? candidates.find(s => s.id === cand.spouseId) : null;
-                              
-                              const { totalCompiled, percent: pct } = calculateAttendanceStats(cand, lessons);
-                              const thresh = activeClass?.attendanceThreshold ?? 60;
-                              const isLow = totalCompiled > 0 && pct < thresh;
-                              const evalFinal = isLow && !cand.attendanceJustified ? 'Reprovado por Falta' : (cand.evaluation || 'Aguardando Entrevista');
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative">
+                        <Icon name="search" className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={searchTerm}
+                          onChange={(e) => setSearchTerm(e.target.value)}
+                          placeholder="Buscar nome..."
+                          className="w-40 pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                        />
+                      </div>
 
-                              return (
-                                <tr key={cand.id} className="hover:bg-zinc-50/80">
-                                  <td className="p-3.5">
-                                    <div className="flex items-center gap-3">
-                                      {photo ? (
-                                        <img src={photo} alt={name} onClick={() => onOpenLightbox(photo, name)} className="w-9 h-9 rounded-full object-cover border cursor-zoom-in shrink-0" />
-                                      ) : (
-                                        <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">{name.slice(0, 2).toUpperCase()}</div>
-                                      )}
-                                      <span 
-                                        onClick={() => setSelectedCandidateDetail(cand)}
-                                        className="font-semibold text-zinc-950 cursor-pointer hover:underline"
-                                        title="Clique para ver a ficha completa e termômetro"
-                                      >
-                                        {name}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td className="p-3.5">
-                                    <WhatsAppButton phone={phone} candidateName={name} compact />
-                                  </td>
-                                  <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
-                                  <td className="p-3.5">
-                                    {spouse ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => setSelectedCandidateDetail(spouse)}
-                                        className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 hover:bg-rose-200 transition cursor-pointer"
-                                      >
-                                        <Icon name="heart" className="w-3 h-3 text-rose-600" />
-                                        <span>{getCandidateName(spouse).split(' ')[0]}</span>
-                                      </button>
-                                    ) : cand.isCouple ? (
-                                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
-                                        Aguardando
-                                      </span>
-                                    ) : (
-                                      <span className="text-xs text-zinc-400">Individual</span>
-                                    )}
-                                  </td>
-                                  {!isOrganizerRole && (
-                                    <td className="p-3.5">
-                                      <span className={getEvaluationBadgeClass(evalFinal)}>
-                                        {evalFinal}
-                                      </span>
-                                    </td>
-                                  )}
-                                  <td className="p-3.5 text-right">
-                                    {isAdminRole && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setCandidateToDelete(cand)}
-                                        className="p-1.5 text-zinc-400 hover:text-red-600 rounded-lg transition cursor-pointer"
-                                        title="Apagar candidato"
-                                      >
-                                        <Icon name="trash-2" className="w-4 h-4" />
-                                      </button>
-                                    )}
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          )}
-                        </tbody>
-                      </table>
+                      <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
+                        <option value="recentes">Mais Recentes</option>
+                        <option value="antigas">Mais Antigas</option>
+                        <option value="az">Nome (A-Z)</option>
+                        <option value="za">Nome (Z-A)</option>
+                      </select>
+
+                      <select value={coupleFilter} onChange={(e) => setCoupleFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
+                        <option value="todos">Todos</option>
+                        <option value="casais">Somente Casais</option>
+                        <option value="individuais">Somente Individuais</option>
+                      </select>
+
+                      <select value={interviewerFilter} onChange={(e) => setInterviewerFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
+                        <option value="todos">Todos os Entrevistadores</option>
+                        {interviewers.map(int => (
+                          <option key={int.id} value={int.id}>{int.name}</option>
+                        ))}
+                      </select>
+
+                      <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
+                        <option value="todos">Todos os Status</option>
+                        <option value="aprovados">Aprovados</option>
+                        <option value="reprovados">Reprovados</option>
+                        <option value="pendentes">Pendentes</option>
+                      </select>
                     </div>
                   </div>
-                ) : (
-                  /* KANBAN VIEW */
-                  <div className="space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200 pb-3">
-                      <div>
-                        <h3 className="text-base font-bold text-zinc-950">Visualização em Kanban</h3>
-                        <p className="text-xs text-zinc-500">Acompanhe o fluxo por status e entrevistadores. Clique no ícone de recolher para minimizar cada quadro.</p>
-                      </div>
-                      {Object.values(collapsedKanbanCols).some(Boolean) && (
-                        <button
-                          type="button"
-                          onClick={() => setCollapsedKanbanCols({})}
-                          className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer self-start sm:self-auto"
-                        >
-                          Expandir Todos
-                        </button>
-                      )}
-                    </div>
 
-                    <div className="flex gap-4 overflow-x-auto pb-4 items-stretch">
-                      {/* Coluna Aguardando direcionamento (Não Atribuídos) */}
-                      {(() => {
-                        const colKey = 'unassigned';
-                        const isCollapsed = !!collapsedKanbanCols[colKey];
-                        const list = candidates.filter(c => !c.interviewerId && c.interviewStatus !== 'concluida' && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                          <th className="p-3.5">Candidato</th>
+                          <th className="p-3.5">WhatsApp</th>
+                          <th className="p-3.5">Entrevistador</th>
+                          <th className="p-3.5">Vínculo Casal</th>
+                          {!isOrganizerRole && <th className="p-3.5">Parecer / Status</th>}
+                          <th className="p-3.5 text-right">Ação</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-200">
+                        {filteredCandidates.length === 0 ? (
+                          <tr>
+                            <td colSpan={isOrganizerRole ? 5 : 6} className="p-8 text-center text-zinc-500 text-xs">Nenhum candidato encontrado.</td>
+                          </tr>
+                        ) : (
+                          filteredCandidates.map(cand => {
+                            const name = getCandidateName(cand);
+                            const photo = getCandidatePhoto(cand, questions);
+                            const phone = getCandidatePhone(cand);
+                            const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
+                            const spouse = cand.spouseId ? candidates.find(s => s.id === cand.spouseId) : null;
+                            
+                            const { totalCompiled, percent: pct } = calculateAttendanceStats(cand, lessons);
+                            const thresh = activeClass?.attendanceThreshold ?? 60;
+                            const isLow = totalCompiled > 0 && pct < thresh;
+                            const evalFinal = isLow && !cand.attendanceJustified ? 'Reprovado por Falta' : (cand.evaluation || 'Aguardando Entrevista');
 
-                        if (isCollapsed) {
-                          return (
-                            <div
-                              onClick={() => toggleKanbanCol(colKey)}
-                              title="Clique para expandir: Aguardando direcionamento"
-                              className="w-12 shrink-0 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px]"
-                            >
-                              <div className="flex flex-col items-center gap-2">
-                                <Icon name="chevron-right" className="w-4 h-4 text-zinc-600" />
-                                <span className="text-[10px] font-bold bg-zinc-200 text-zinc-800 px-1.5 py-0.5 rounded">{list.length}</span>
-                              </div>
-                              <span
-                                style={{ writingMode: 'vertical-rl' }}
-                                className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-zinc-700 whitespace-nowrap my-auto"
-                              >
-                                Aguardando direcionamento
-                              </span>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div className="w-60 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
-                            <div className="border-b border-zinc-200 pb-2 flex items-center justify-between gap-1.5">
-                              <span className="font-bold text-xs uppercase text-zinc-700 truncate">Aguardando direcionamento</span>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <span className="text-[10px] font-bold bg-zinc-200 px-1.5 py-0.5 rounded">{list.length}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleKanbanCol(colKey)}
-                                  title="Recolher quadro"
-                                  className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 rounded transition cursor-pointer"
-                                >
-                                  <Icon name="chevrons-left" className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                            <div className="space-y-2 overflow-y-auto max-h-[60vh]">
-                              {list.length === 0 ? (
-                                <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
-                              ) : (
-                                list.map(cand => (
-                                  <div key={cand.id} className="p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-2">
-                                    <div className="flex items-center justify-between gap-1">
-                                      <span 
-                                        onClick={() => setSelectedCandidateDetail(cand)}
-                                        className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
-                                      >
-                                        {getCandidateName(cand)}
-                                      </span>
-                                      <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
-                                    </div>
-                                    <select
-                                      value=""
-                                      onChange={(e) => {
-                                        if (e.target.value) {
-                                          saveCandidate({ ...cand, interviewerId: e.target.value });
-                                          showToast('Entrevistador atribuído!');
-                                        }
-                                      }}
-                                      className="text-[10px] bg-zinc-100 border border-zinc-300 rounded px-1.5 py-1 font-semibold cursor-pointer w-full"
+                            return (
+                              <tr key={cand.id} className="hover:bg-zinc-50/80">
+                                <td className="p-3.5">
+                                  <div className="flex items-center gap-3">
+                                    {photo ? (
+                                      <img src={photo} alt={name} onClick={() => onOpenLightbox(photo, name)} className="w-9 h-9 rounded-full object-cover border cursor-zoom-in shrink-0" />
+                                    ) : (
+                                      <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">{name.slice(0, 2).toUpperCase()}</div>
+                                    )}
+                                    <span 
+                                      onClick={() => setSelectedCandidateDetail(cand)}
+                                      className="font-semibold text-zinc-950 cursor-pointer hover:underline"
+                                      title="Clique para ver a ficha completa e termômetro"
                                     >
-                                      <option value="">Atribuir entrevistador...</option>
-                                      {interviewers.map(int => (
-                                        <option key={int.id} value={int.id}>{int.name}</option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                ))
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                      {/* Colunas por Entrevistador */}
-                      {interviewers.map(int => {
-                        const colKey = `int-${int.id}`;
-                        const isCollapsed = !!collapsedKanbanCols[colKey];
-                        const list = candidates.filter(c => c.interviewerId === int.id && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
-                        const concluded = list.filter(c => c.interviewStatus === 'concluida').length;
-                        const pct = list.length > 0 ? Math.round((concluded / list.length) * 100) : 0;
-
-                        if (isCollapsed) {
-                          return (
-                            <div
-                              key={int.id}
-                              onClick={() => toggleKanbanCol(colKey)}
-                              title={`Clique para expandir: ${int.name}`}
-                              className="w-12 shrink-0 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px]"
-                            >
-                              <div className="flex flex-col items-center gap-2">
-                                <Icon name="chevron-right" className="w-4 h-4 text-zinc-600" />
-                                <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">{list.length}</span>
-                              </div>
-                              <span
-                                style={{ writingMode: 'vertical-rl' }}
-                                className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-zinc-800 whitespace-nowrap my-auto"
-                              >
-                                {int.name}
-                              </span>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div key={int.id} className="w-64 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
-                            <div className="border-b border-zinc-200 pb-2 space-y-1.5">
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="font-bold text-xs uppercase text-zinc-800 truncate">{int.name}</span>
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">{list.length}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleKanbanCol(colKey)}
-                                    title="Recolher quadro"
-                                    className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 rounded transition cursor-pointer"
-                                  >
-                                    <Icon name="chevrons-left" className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </div>
-                              <div className="w-full bg-zinc-200 h-1.5 rounded-full overflow-hidden">
-                                <div className="bg-emerald-600 h-full rounded-full" style={{ width: `${pct}%` }} />
-                              </div>
-                            </div>
-
-                            <div className="space-y-2 overflow-y-auto max-h-[60vh]">
-                              {list.length === 0 ? (
-                                <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
-                              ) : (
-                                list.map(cand => (
-                                  <div key={cand.id} className="p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-1.5">
-                                    <div className="flex items-center justify-between gap-1">
-                                      <span onClick={() => setSelectedCandidateDetail(cand)} className="font-bold text-xs text-zinc-950 truncate cursor-pointer hover:underline">{getCandidateName(cand)}</span>
-                                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                                        cand.interviewStatus === 'concluida' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                                      }`}>
-                                        {cand.interviewStatus === 'concluida' ? 'Entrevistado' : 'Aguardando'}
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-500">
-                                      <span>{cand.schedule?.date ? `${cand.schedule.date.split('-').reverse().join('/')} às ${cand.schedule.time}` : 'Sem horário'}</span>
-                                      <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
-                                    </div>
-                                  </div>
-                                ))
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      {/* Coluna Reagendar / Faltou */}
-                      {(() => {
-                        const colKey = 'reschedule';
-                        const isCollapsed = !!collapsedKanbanCols[colKey];
-                        const list = candidates.filter(c => c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou');
-
-                        if (isCollapsed) {
-                          return (
-                            <div
-                              onClick={() => toggleKanbanCol(colKey)}
-                              title="Clique para expandir: Reagendar / Faltou"
-                              className="w-12 shrink-0 bg-red-50 hover:bg-red-100/80 border border-red-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px]"
-                            >
-                              <div className="flex flex-col items-center gap-2">
-                                <Icon name="chevron-right" className="w-4 h-4 text-red-700" />
-                                <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
-                              </div>
-                              <span
-                                style={{ writingMode: 'vertical-rl' }}
-                                className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-red-800 whitespace-nowrap my-auto"
-                              >
-                                Reagendar / Faltou
-                              </span>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div className="w-60 shrink-0 bg-red-50/50 border border-red-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
-                            <div className="border-b border-red-200 pb-2 flex items-center justify-between gap-1.5">
-                              <span className="font-bold text-xs uppercase text-red-800 truncate">Reagendar / Faltou</span>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleKanbanCol(colKey)}
-                                  title="Recolher quadro"
-                                  className="p-1 text-red-600 hover:text-red-900 hover:bg-red-100 rounded transition cursor-pointer"
-                                >
-                                  <Icon name="chevrons-left" className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                            <div className="space-y-2 overflow-y-auto max-h-[60vh]">
-                              {list.length === 0 ? (
-                                <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
-                              ) : (
-                                list.map(cand => (
-                                  <div key={cand.id} onClick={() => setSelectedCandidateDetail(cand)} className="p-2.5 bg-white rounded-lg border border-red-200 shadow-xs space-y-1.5 cursor-pointer">
-                                    <div className="flex items-center justify-between">
-                                      <span className="font-bold text-xs text-zinc-950 truncate">{getCandidateName(cand)}</span>
-                                      <span className="text-[9px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">
-                                        {cand.schedule?.status}
-                                      </span>
-                                    </div>
-                                    <span className="text-[10px] text-red-600 block truncate">
-                                      {cand.schedule?.notes || 'Precisa remarcar'}
+                                      {name}
                                     </span>
                                   </div>
-                                ))
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {adminTab === 'inscricoes' && (
-            <div className="space-y-6">
-              <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div>
-                    <h2 className="text-lg font-bold text-zinc-950">Gerenciamento de Inscrições ({filteredCandidates.length})</h2>
-                    <p className="text-xs text-zinc-500">Filtre por entrevistadores, status ou tipo de casal.</p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <Icon name="search" className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Buscar nome..."
-                        className="w-40 pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-zinc-900"
-                      />
-                    </div>
-
-                    <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                      <option value="recentes">Mais Recentes</option>
-                      <option value="antigas">Mais Antigas</option>
-                      <option value="az">Nome (A-Z)</option>
-                      <option value="za">Nome (Z-A)</option>
-                    </select>
-
-                    <select value={coupleFilter} onChange={(e) => setCoupleFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                      <option value="todos">Todos</option>
-                      <option value="casais">Somente Casais</option>
-                      <option value="individuais">Somente Individuais</option>
-                    </select>
-
-                    <select value={interviewerFilter} onChange={(e) => setInterviewerFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                      <option value="todos">Todos os Entrevistadores</option>
-                      {interviewers.map(int => (
-                        <option key={int.id} value={int.id}>{int.name}</option>
-                      ))}
-                    </select>
-
-                    <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer">
-                      <option value="todos">Todos os Status</option>
-                      <option value="aprovados">Aprovados</option>
-                      <option value="reprovados">Reprovados</option>
-                      <option value="pendentes">Pendentes</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                        <th className="p-3.5">Candidato</th>
-                        <th className="p-3.5">WhatsApp</th>
-                        <th className="p-3.5">Entrevistador</th>
-                        <th className="p-3.5">Vínculo Casal</th>
-                        {!isOrganizerRole && <th className="p-3.5">Parecer / Status</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200">
-                      {filteredCandidates.length === 0 ? (
-                        <tr>
-                          <td colSpan={isOrganizerRole ? 4 : 5} className="p-8 text-center text-zinc-500 text-xs">Nenhum candidato encontrado.</td>
-                        </tr>
-                      ) : (
-                        filteredCandidates.map(cand => {
-                          const name = getCandidateName(cand);
-                          const photo = getCandidatePhoto(cand, questions);
-                          const phone = getCandidatePhone(cand);
-                          const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
-                          const spouse = cand.spouseId ? candidates.find(s => s.id === cand.spouseId) : null;
-                          
-                          const { totalCompiled, percent: pct } = calculateAttendanceStats(cand, lessons);
-                          const thresh = activeClass?.attendanceThreshold ?? 60;
-                          const isLow = totalCompiled > 0 && pct < thresh;
-                          const evalFinal = isLow && !cand.attendanceJustified ? 'Reprovado por Falta' : (cand.evaluation || 'Aguardando Entrevista');
-
-                          return (
-                            <tr key={cand.id} className="hover:bg-zinc-50/80">
-                              <td className="p-3.5">
-                                <div className="flex items-center gap-3">
-                                  {photo ? (
-                                    <img src={photo} alt={name} onClick={() => onOpenLightbox(photo, name)} className="w-9 h-9 rounded-full object-cover border cursor-zoom-in shrink-0" />
-                                  ) : (
-                                    <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">{name.slice(0, 2).toUpperCase()}</div>
-                                  )}
-                                  <span 
-                                    onClick={() => setDetailModalCand(cand)}
-                                    className="font-semibold text-zinc-950 cursor-pointer hover:underline"
-                                    title="Clique para ver a ficha completa e a entrevista"
-                                  >
-                                    {name}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="p-3.5">
-                                <WhatsAppButton phone={phone} candidateName={name} compact />
-                              </td>
-                              <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
-                              <td className="p-3.5">
-                                {spouse ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedCandidateDetail(spouse)}
-                                    className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 hover:bg-rose-200 transition cursor-pointer"
-                                  >
-                                    <Icon name="heart" className="w-3 h-3 text-rose-600" />
-                                    <span>{getCandidateName(spouse).split(' ')[0]}</span>
-                                  </button>
-                                ) : cand.isCouple ? (
-                                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
-                                    Aguardando
-                                  </span>
-                                ) : (
-                                  <span className="text-xs text-zinc-400">Individual</span>
-                                )}
-                              </td>
-                              {!isOrganizerRole && (
-                                <td className="p-3.5">
-                                  <span className={getEvaluationBadgeClass(evalFinal)}>
-                                    {evalFinal}
-                                  </span>
                                 </td>
-                              )}
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
+                                <td className="p-3.5">
+                                  <WhatsAppButton phone={phone} candidateName={name} compact />
+                                </td>
+                                <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
+                                <td className="p-3.5">
+                                  {spouse ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedCandidateDetail(spouse)}
+                                      className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 hover:bg-rose-200 transition cursor-pointer"
+                                    >
+                                      <Icon name="heart" className="w-3 h-3 text-rose-600" />
+                                      <span>{getCandidateName(spouse).split(' ')[0]}</span>
+                                    </button>
+                                  ) : cand.isCouple ? (
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+                                      Aguardando
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-zinc-400">Individual</span>
+                                  )}
+                                </td>
+                                {!isOrganizerRole && (
+                                  <td className="p-3.5">
+                                    <span className={getEvaluationBadgeClass(evalFinal)}>
+                                      {evalFinal}
+                                    </span>
+                                  </td>
+                                )}
+                                <td className="p-3.5 text-right">
+                                  {isAdminRole && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setCandidateToDelete(cand)}
+                                      className="p-1.5 text-zinc-400 hover:text-red-600 rounded-lg transition cursor-pointer"
+                                      title="Apagar candidato"
+                                    >
+                                      <Icon name="trash-2" className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             </div>
@@ -4921,14 +4669,31 @@
                   </button>
                 </div>
 
-                {agendaViewMode === 'kanban' && Object.values(collapsedKanbanCols).some(Boolean) && (
-                  <button
-                    type="button"
-                    onClick={() => setCollapsedKanbanCols({})}
-                    className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer"
-                  >
-                    Expandir Todos os Quadros
-                  </button>
+                {agendaViewMode === 'kanban' && (
+                  <div className="flex items-center gap-2">
+                    {!areAllKanbanColsExpanded && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = {};
+                          allKanbanColKeys.forEach(k => { next[k] = true; });
+                          setExpandedKanbanCols(next);
+                        }}
+                        className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+                      >
+                        Expandir Todos
+                      </button>
+                    )}
+                    {Object.values(expandedKanbanCols).some(Boolean) && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedKanbanCols({})}
+                        className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer"
+                      >
+                        Recolher Todos
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -4948,21 +4713,41 @@
                 <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
                   <div className="border-b border-zinc-200 pb-3">
                     <h3 className="text-base font-bold text-zinc-950">Agenda em Kanban</h3>
-                    <p className="text-xs text-zinc-500">Acompanhe as entrevistas por etapa e entrevistador. Clique no ícone para recolher ou expandir cada coluna.</p>
+                    <p className="text-xs text-zinc-500">
+                      Os quadros iniciam recolhidos. Clique em uma coluna para expandir e arraste os cards dos candidatos entre os quadros (mesmo recolhidos) para direcionar ou alterar status.
+                    </p>
                   </div>
 
                   <div className="flex gap-4 overflow-x-auto pb-4 items-stretch">
                     {(() => {
                       const colKey = 'unassigned';
-                      const isCollapsed = !!collapsedKanbanCols[colKey];
-                      const list = candidates.filter(c => !c.interviewerId && c.interviewStatus !== 'concluida' && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
+                      const isExpanded = !!expandedKanbanCols[colKey];
+                      const isDragOver = dragOverKanbanCol === colKey;
+                      const list = candidates.filter(c => (!c.interviewerId || !c.schedule?.date) && c.interviewStatus !== 'concluida' && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
 
-                      if (isCollapsed) {
+                      if (!isExpanded) {
                         return (
                           <div
                             onClick={() => toggleKanbanCol(colKey)}
-                            title="Clique para expandir: Aguardando direcionamento"
-                            className="w-12 shrink-0 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[240px]"
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverKanbanCol !== colKey) setDragOverKanbanCol(colKey);
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverKanbanCol === colKey) setDragOverKanbanCol(null);
+                            }}
+                            onDrop={async (e) => {
+                              e.preventDefault();
+                              const droppedId = e.dataTransfer.getData('text/plain');
+                              await handleKanbanDropOnColumn(colKey, droppedId);
+                            }}
+                            title="Clique para expandir ou solte um candidato aqui: Aguardando direcionamento"
+                            className={`w-14 shrink-0 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px] border ${
+                              isDragOver
+                                ? 'bg-emerald-100 border-2 border-emerald-600 scale-[1.02] shadow-md'
+                                : 'bg-zinc-100 hover:bg-zinc-200/80 border-zinc-200'
+                            }`}
                           >
                             <div className="flex flex-col items-center gap-2">
                               <Icon name="chevron-right" className="w-4 h-4 text-zinc-600" />
@@ -4979,7 +4764,26 @@
                       }
 
                       return (
-                        <div className="w-64 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
+                        <div
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverKanbanCol !== colKey) setDragOverKanbanCol(colKey);
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverKanbanCol === colKey) setDragOverKanbanCol(null);
+                          }}
+                          onDrop={async (e) => {
+                            e.preventDefault();
+                            const droppedId = e.dataTransfer.getData('text/plain');
+                            await handleKanbanDropOnColumn(colKey, droppedId);
+                          }}
+                          className={`w-64 shrink-0 rounded-xl p-3 flex flex-col space-y-3 transition-all border ${
+                            isDragOver
+                              ? 'bg-emerald-50/80 border-2 border-emerald-500 shadow-sm'
+                              : 'bg-zinc-50 border-zinc-200'
+                          }`}
+                        >
                           <div className="border-b border-zinc-200 pb-2 flex items-center justify-between gap-1.5">
                             <span className="font-bold text-xs uppercase text-zinc-700 truncate">Aguardando direcionamento</span>
                             <div className="flex items-center gap-1 shrink-0">
@@ -4994,38 +4798,59 @@
                               </button>
                             </div>
                           </div>
-                          <div className="space-y-2 overflow-y-auto max-h-[60vh]">
+                          <div className="space-y-2 overflow-y-auto max-h-[60vh] min-h-[120px]">
                             {list.length === 0 ? (
-                              <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
+                              <p className="text-[11px] text-zinc-400 text-center py-6">Arraste candidatos para cá.</p>
                             ) : (
-                              list.map(cand => (
-                                <div key={cand.id} className="p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-2">
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span
-                                      onClick={() => setSelectedCandidateDetail(cand)}
-                                      className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
-                                    >
-                                      {getCandidateName(cand)}
-                                    </span>
-                                    <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
-                                  </div>
-                                  <select
-                                    value=""
-                                    onChange={(e) => {
-                                      if (e.target.value) {
-                                        saveCandidate({ ...cand, interviewerId: e.target.value });
-                                        showToast('Entrevistador atribuído!');
-                                      }
+                              list.map(cand => {
+                                const isBeingDragged = draggedKanbanCandId === cand.id;
+                                return (
+                                  <div
+                                    key={cand.id}
+                                    draggable
+                                    onDragStart={(e) => {
+                                      setDraggedKanbanCandId(cand.id);
+                                      e.dataTransfer.effectAllowed = 'move';
+                                      try { e.dataTransfer.setData('text/plain', cand.id); } catch (err) {}
                                     }}
-                                    className="text-[10px] bg-zinc-100 border border-zinc-300 rounded px-1.5 py-1 font-semibold cursor-pointer w-full"
+                                    onDragEnd={() => {
+                                      setDraggedKanbanCandId(null);
+                                      setDragOverKanbanCol(null);
+                                    }}
+                                    className={`p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-2 cursor-grab active:cursor-grabbing transition ${
+                                      isBeingDragged ? 'opacity-45 scale-[0.98] border-dashed border-zinc-400' : 'hover:border-zinc-300'
+                                    }`}
                                   >
-                                    <option value="">Atribuir entrevistador...</option>
-                                    {interviewers.map(int => (
-                                      <option key={int.id} value={int.id}>{int.name}</option>
-                                    ))}
-                                  </select>
-                                </div>
-                              ))
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <Icon name="grip-vertical" className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                                        <span
+                                          onClick={() => setSelectedCandidateDetail(cand)}
+                                          className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
+                                        >
+                                          {getCandidateName(cand)}
+                                        </span>
+                                      </div>
+                                      <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
+                                    </div>
+                                    <select
+                                      value=""
+                                      onChange={(e) => {
+                                        if (e.target.value) {
+                                          saveCandidate({ ...cand, interviewerId: e.target.value });
+                                          showToast('Entrevistador atribuído!');
+                                        }
+                                      }}
+                                      className="text-[10px] bg-zinc-100 border border-zinc-300 rounded px-1.5 py-1 font-semibold cursor-pointer w-full"
+                                    >
+                                      <option value="">Atribuir entrevistador...</option>
+                                      {interviewers.map(int => (
+                                        <option key={int.id} value={int.id}>{int.name}</option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                );
+                              })
                             )}
                           </div>
                         </div>
@@ -5034,16 +4859,34 @@
 
                     {interviewers.map(int => {
                       const colKey = `int-${int.id}`;
-                      const isCollapsed = !!collapsedKanbanCols[colKey];
+                      const isExpanded = !!expandedKanbanCols[colKey];
+                      const isDragOver = dragOverKanbanCol === colKey;
                       const list = candidates.filter(c => c.interviewerId === int.id && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
 
-                      if (isCollapsed) {
+                      if (!isExpanded) {
                         return (
                           <div
                             key={int.id}
                             onClick={() => toggleKanbanCol(colKey)}
-                            title={`Clique para expandir: ${int.name}`}
-                            className="w-12 shrink-0 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[240px]"
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverKanbanCol !== colKey) setDragOverKanbanCol(colKey);
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverKanbanCol === colKey) setDragOverKanbanCol(null);
+                            }}
+                            onDrop={async (e) => {
+                              e.preventDefault();
+                              const droppedId = e.dataTransfer.getData('text/plain');
+                              await handleKanbanDropOnColumn(colKey, droppedId);
+                            }}
+                            title={`Clique para expandir ou solte um candidato para atribuir a ${int.name}`}
+                            className={`w-14 shrink-0 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px] border ${
+                              isDragOver
+                                ? 'bg-emerald-100 border-2 border-emerald-600 scale-[1.02] shadow-md'
+                                : 'bg-zinc-100 hover:bg-zinc-200/80 border-zinc-200'
+                            }`}
                           >
                             <div className="flex flex-col items-center gap-2">
                               <Icon name="chevron-right" className="w-4 h-4 text-zinc-600" />
@@ -5060,7 +4903,27 @@
                       }
 
                       return (
-                        <div key={int.id} className="w-64 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
+                        <div
+                          key={int.id}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverKanbanCol !== colKey) setDragOverKanbanCol(colKey);
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverKanbanCol === colKey) setDragOverKanbanCol(null);
+                          }}
+                          onDrop={async (e) => {
+                            e.preventDefault();
+                            const droppedId = e.dataTransfer.getData('text/plain');
+                            await handleKanbanDropOnColumn(colKey, droppedId);
+                          }}
+                          className={`w-64 shrink-0 rounded-xl p-3 flex flex-col space-y-3 transition-all border ${
+                            isDragOver
+                              ? 'bg-emerald-50/80 border-2 border-emerald-500 shadow-sm'
+                              : 'bg-zinc-50 border-zinc-200'
+                          }`}
+                        >
                           <div className="border-b border-zinc-200 pb-2 flex items-center justify-between gap-1.5">
                             <span className="font-bold text-xs uppercase text-zinc-800 truncate">{int.name}</span>
                             <div className="flex items-center gap-1 shrink-0">
@@ -5076,91 +4939,50 @@
                             </div>
                           </div>
 
-                          <div className="space-y-2 overflow-y-auto max-h-[60vh]">
+                          <div className="space-y-2 overflow-y-auto max-h-[60vh] min-h-[120px]">
                             {list.length === 0 ? (
-                              <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
+                              <p className="text-[11px] text-zinc-400 text-center py-6">Arraste candidatos para cá.</p>
                             ) : (
-                              list.map(cand => (
-                                <div key={cand.id} className="p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-1.5">
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span onClick={() => setSelectedCandidateDetail(cand)} className="font-bold text-xs text-zinc-950 truncate cursor-pointer hover:underline">{getCandidateName(cand)}</span>
-                                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                                      cand.interviewStatus === 'concluida' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                                    }`}>
-                                      {cand.interviewStatus === 'concluida' ? 'Entrevistado' : 'Agendado'}
+                              list.map(cand => {
+                                const isBeingDragged = draggedKanbanCandId === cand.id;
+                                return (
+                                  <div
+                                    key={cand.id}
+                                    draggable
+                                    onDragStart={(e) => {
+                                      setDraggedKanbanCandId(cand.id);
+                                      e.dataTransfer.effectAllowed = 'move';
+                                      try { e.dataTransfer.setData('text/plain', cand.id); } catch (err) {}
+                                    }}
+                                    onDragEnd={() => {
+                                      setDraggedKanbanCandId(null);
+                                      setDragOverKanbanCol(null);
+                                    }}
+                                    className={`p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-1.5 cursor-grab active:cursor-grabbing transition ${
+                                      isBeingDragged ? 'opacity-45 scale-[0.98] border-dashed border-zinc-400' : 'hover:border-zinc-300'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <Icon name="grip-vertical" className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                                        <span onClick={() => setSelectedCandidateDetail(cand)} className="font-bold text-xs text-zinc-950 truncate cursor-pointer hover:underline">{getCandidateName(cand)}</span>
+                                      </div>
+                                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                        cand.interviewStatus === 'concluida' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                                      }`}>
+                                        {cand.interviewStatus === 'concluida' ? 'Entrevistado' : 'Agendado'}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-500">
+                                      <span>{cand.schedule?.date ? `${cand.schedule.date.split('-').reverse().join('/')} às ${cand.schedule.time}` : 'Sem horário'}</span>
+                                      <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
+                                    </div>
+                                    <span className="text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 block">
+                                      Não agendado — agende na aba Agenda para atribuir entrevistador
                                     </span>
                                   </div>
-                                  <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-500">
-                                    <span>{cand.schedule?.date ? `${cand.schedule.date.split('-').reverse().join('/')} às ${cand.schedule.time}` : 'Sem horário'}</span>
-                                    <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
-                                  </div>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    {(() => {
-                      const colKey = 'reschedule';
-                      const isCollapsed = !!collapsedKanbanCols[colKey];
-                      const list = candidates.filter(c => c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou');
-
-                      if (isCollapsed) {
-                        return (
-                          <div
-                            onClick={() => toggleKanbanCol(colKey)}
-                            title="Clique para expandir: Reagendar / Faltou"
-                            className="w-12 shrink-0 bg-red-50 hover:bg-red-100/80 border border-red-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[240px]"
-                          >
-                            <div className="flex flex-col items-center gap-2">
-                              <Icon name="chevron-right" className="w-4 h-4 text-red-700" />
-                              <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
-                            </div>
-                            <span
-                              style={{ writingMode: 'vertical-rl' }}
-                              className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-red-800 whitespace-nowrap my-auto"
-                            >
-                              Reagendar / Faltou
-                            </span>
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="w-64 shrink-0 bg-red-50/50 border border-red-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
-                          <div className="border-b border-red-200 pb-2 flex items-center justify-between gap-1.5">
-                            <span className="font-bold text-xs uppercase text-red-800 truncate">Reagendar / Faltou</span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
-                              <button
-                                type="button"
-                                onClick={() => toggleKanbanCol(colKey)}
-                                title="Recolher quadro"
-                                className="p-1 text-red-600 hover:text-red-900 hover:bg-red-100 rounded transition cursor-pointer"
-                              >
-                                <Icon name="chevrons-left" className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                          <div className="space-y-2 overflow-y-auto max-h-[60vh]">
-                            {list.length === 0 ? (
-                              <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
-                            ) : (
-                              list.map(cand => (
-                                <div key={cand.id} onClick={() => setSelectedCandidateDetail(cand)} className="p-2.5 bg-white rounded-lg border border-red-200 shadow-xs space-y-1.5 cursor-pointer">
-                                  <div className="flex items-center justify-between">
-                                    <span className="font-bold text-xs text-zinc-950 truncate">{getCandidateName(cand)}</span>
-                                    <span className="text-[9px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">
-                                      {cand.schedule?.status}
-                                    </span>
-                                  </div>
-                                  <span className="text-[10px] text-red-600 block truncate">
-                                    {cand.schedule?.notes || 'Precisa remarcar'}
-                                  </span>
-                                </div>
-                              ))
+                                );
+                              })
                             )}
                           </div>
                         </div>
@@ -5247,7 +5069,7 @@
           )}
 
           {adminTab === 'relatorio' && (
-            <AdminReportsTab activeClass={activeClass} candidates={candidates} interviewers={interviewers} questions={questions} interviewQuestions={interviewQuestions} />
+            <AdminReportsTab activeClass={activeClass} candidates={candidates} interviewers={interviewers} questions={questions} interviewQuestions={interviewQuestions} showToast={showToast} saveCandidate={saveCandidate} />
           )}
 
           {selectedCandidateDetail && (
@@ -7693,7 +7515,7 @@ Observações: ${notesText || 'Nenhuma'}`;
       const scheduledCandidates = useMemo(() => {
         const list = (candidates || []).filter(c => {
           if (effectiveIntFilter !== 'todos' && c.interviewerId !== effectiveIntFilter) return false;
-          return !!c.schedule?.date && c.schedule?.status !== 'Reagendar';
+          return !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou';
         });
         list.sort((a, b) => {
           const da = `${a.schedule?.date || '9999-99-99'} ${a.schedule?.time || '99:99'}`;
@@ -7706,23 +7528,21 @@ Observações: ${notesText || 'Nenhuma'}`;
       const unscheduledCandidates = useMemo(() => {
         const list = (candidates || []).filter(c => {
           if (c.interviewStatus === 'concluida') return false;
-          const hasActiveSchedule = !!c.schedule?.date && c.schedule?.status !== 'Reagendar';
+          const hasActiveSchedule = !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou';
           if (hasActiveSchedule) return false;
-          if (effectiveIntFilter !== 'todos' && c.interviewerId && c.interviewerId !== effectiveIntFilter) {
-            return false;
-          }
           return true;
         });
         return list;
-      }, [candidates, effectiveIntFilter]);
+      }, [candidates]);
 
       const handleMoveToUnscheduled = async (cand) => {
         if (!cand) return;
         await saveCandidate({
           ...cand,
+          interviewerId: '',
           schedule: null
         });
-        showToast(`${getCandidateName(cand)} movido para Não Agendados.`);
+        showToast(`${getCandidateName(cand)} movido para Não Agendados e desvinculado do entrevistador.`);
       };
 
       const modalSpouse = useMemo(() => {
@@ -8067,7 +7887,6 @@ Observações: ${notesText || 'Nenhuma'}`;
                           const cName = getCandidateName(cand);
                           const cPhone = getCandidatePhone(cand);
                           const spouse = cand.spouseId ? (candidates || []).find(s => s.id === cand.spouseId) : null;
-                          const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'A definir';
 
                           return (
                             <tr key={cand.id} className="hover:bg-zinc-50/80">
@@ -8092,7 +7911,7 @@ Observações: ${notesText || 'Nenhuma'}`;
                                   <span className="text-xs text-zinc-400">Individual</span>
                                 )}
                               </td>
-                              <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
+                              <td className="p-3.5 text-xs text-zinc-400 italic">Nenhum (aguardando agendamento)</td>
                               <td className="p-3.5">
                                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
                                   Não agendado
@@ -8463,7 +8282,9 @@ Observações: ${notesText || 'Nenhuma'}`;
       activeClass,
       lessons
     }) {
-      const [intTab, setIntTab] = useState('entrevistas');
+      const [intTab, setIntTab] = useState('dashboard');
+      const [dashSearchTerm, setDashSearchTerm] = useState('');
+      const [dashStatusFilter, setDashStatusFilter] = useState('todos');
       const [detailModalCand, setDetailModalCand] = useState(null);
       const [evaluatingCand, setEvaluatingCand] = useState(null);
       const [evalAnswers, setEvalAnswers] = useState({});
@@ -8517,6 +8338,69 @@ Observações: ${notesText || 'Nenhuma'}`;
       const myCandidates = useMemo(() => {
         return (candidates || []).filter(c => c.interviewerId === currentUser.id);
       }, [candidates, currentUser.id]);
+
+      const myStats = useMemo(() => {
+        const total = myCandidates.length;
+        const completed = myCandidates.filter(c => c.interviewStatus === 'concluida').length;
+        const scheduled = myCandidates.filter(
+          c => c.interviewStatus !== 'concluida' && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou'
+        ).length;
+        const awaitingSchedule = myCandidates.filter(
+          c => c.interviewStatus !== 'concluida' && (!c.schedule?.date || c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou')
+        ).length;
+        const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+        return { total, scheduled, awaitingSchedule, completed, pct };
+      }, [myCandidates]);
+
+      const classStats = useMemo(() => {
+        const total = (candidates || []).length;
+        const completed = (candidates || []).filter(c => c.interviewStatus === 'concluida').length;
+        const scheduled = (candidates || []).filter(
+          c => c.interviewStatus !== 'concluida' && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou'
+        ).length;
+        const awaitingSchedule = (candidates || []).filter(
+          c => c.interviewStatus !== 'concluida' && (!c.schedule?.date || c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou')
+        ).length;
+        const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+        return { total, scheduled, awaitingSchedule, completed, pct };
+      }, [candidates]);
+
+      const filteredDashCandidates = useMemo(() => {
+        return myCandidates.filter(c => {
+          const name = getCandidateName(c).toLowerCase();
+          const phone = getCandidatePhone(c).toLowerCase();
+          if (!name.includes(dashSearchTerm.toLowerCase()) && !phone.includes(dashSearchTerm.toLowerCase())) return false;
+
+          const isCompleted = c.interviewStatus === 'concluida';
+          const isScheduled = !isCompleted && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou';
+          const isAwaiting = !isCompleted && !isScheduled;
+
+          if (dashStatusFilter === 'realizadas' && !isCompleted) return false;
+          if (dashStatusFilter === 'agendados' && !isScheduled) return false;
+          if (dashStatusFilter === 'aguardando' && !isAwaiting) return false;
+          return true;
+        });
+      }, [myCandidates, dashSearchTerm, dashStatusFilter]);
+
+      const getMyScheduleBadge = (cand) => {
+        if (cand.interviewStatus === 'concluida') {
+          return {
+            label: 'Entrevista Realizada',
+            className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-emerald-100 text-emerald-800 border border-emerald-200 shadow-2xs'
+          };
+        }
+        if (cand.schedule?.date && cand.schedule?.status !== 'Reagendar' && cand.schedule?.status !== 'Faltou') {
+          const dateBr = cand.schedule.date.split('-').reverse().join('/');
+          return {
+            label: `Agendado (${dateBr}${cand.schedule.time ? ` às ${cand.schedule.time}` : ''})`,
+            className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-sky-100 text-sky-800 border border-sky-200 shadow-2xs'
+          };
+        }
+        return {
+          label: cand.schedule?.status === 'Reagendar' || cand.schedule?.status === 'Faltou' ? 'Reagendar' : 'Aguardando Agendamento',
+          className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-amber-100 text-amber-800 border border-amber-200 shadow-2xs'
+        };
+      };
 
       const unassignedCandidates = useMemo(() => {
         return (candidates || []).filter(c => {
@@ -8669,6 +8553,7 @@ Observações: ${notesText || 'Nenhuma'}`;
         <div className="space-y-6">
           <div className="flex items-center gap-2 overflow-x-auto pb-1 bg-white border border-zinc-200 rounded-2xl p-2 shadow-sm no-print">
             {[
+              { id: 'dashboard', label: 'Dashboard', icon: 'bar-chart-3' },
               { id: 'entrevistas', label: `Suas Entrevistas (${myCandidates.length})`, icon: 'clipboard-check' },
               { id: 'disponibilidade', label: 'Disponibilidade', icon: 'clock' },
               { id: 'agenda', label: 'Minha Agenda', icon: 'calendar' },
@@ -8690,6 +8575,215 @@ Observações: ${notesText || 'Nenhuma'}`;
               );
             })}
           </div>
+
+          {intTab === 'dashboard' && (
+            <div className="space-y-6">
+              <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-blue-600 block">Dashboard do Entrevistador</span>
+                  <h1 className="text-xl font-bold text-zinc-950 mt-0.5">{activeClass?.name}</h1>
+                  <p className="text-xs text-zinc-500 mt-0.5">Acompanhamento dos seus candidatos atribuídos, agendamentos e evolução das suas entrevistas.</p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPullModal(true)}
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-2 self-start sm:self-auto shadow-2xs"
+                >
+                  <Icon name="hand" className="w-4 h-4" />
+                  <span>Puxar Entrevista ({unassignedCandidates.length})</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div
+                  onClick={() => setDashStatusFilter('todos')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    dashStatusFilter === 'todos' ? 'border-zinc-900 ring-1 ring-zinc-900' : 'border-zinc-200 hover:border-zinc-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Meus Candidatos</span>
+                  <span className="text-3xl font-extrabold text-zinc-950 block">{myStats.total}</span>
+                  <span className="text-xs text-zinc-500">Total atribuídos a você na turma</span>
+                </div>
+
+                <div
+                  onClick={() => setDashStatusFilter('agendados')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    dashStatusFilter === 'agendados' ? 'border-sky-600 ring-1 ring-sky-600' : 'border-zinc-200 hover:border-sky-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-sky-600">Agendados</span>
+                  <span className="text-3xl font-extrabold text-sky-700 block">{myStats.scheduled}</span>
+                  <span className="text-xs text-zinc-500">Com data e horário marcados</span>
+                </div>
+
+                <div
+                  onClick={() => setDashStatusFilter('aguardando')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    dashStatusFilter === 'aguardando' ? 'border-amber-600 ring-1 ring-amber-600' : 'border-zinc-200 hover:border-amber-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-600">Aguardando Agendamento</span>
+                  <span className="text-3xl font-extrabold text-amber-600 block">{myStats.awaitingSchedule}</span>
+                  <span className="text-xs text-zinc-500">Pendentes de marcar horário</span>
+                </div>
+
+                <div
+                  onClick={() => setDashStatusFilter('realizadas')}
+                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
+                    dashStatusFilter === 'realizadas' ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-zinc-200 hover:border-emerald-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">Entrevistas Realizadas</span>
+                  <span className="text-3xl font-extrabold text-emerald-700 block">{myStats.completed}</span>
+                  <span className="text-xs text-zinc-500">Entrevistas já concluídas por você</span>
+                </div>
+              </div>
+
+              {/* Termômetros de Entrevistas */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                        <Icon name="thermometer" className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="font-bold text-sm text-zinc-950">Termômetro das Suas Entrevistas</h3>
+                        <p className="text-xs text-zinc-500">Progresso das entrevistas atribuídas a você</p>
+                      </div>
+                    </div>
+                    <span className="text-xl font-extrabold text-blue-700 shrink-0">{myStats.pct}%</span>
+                  </div>
+                  <div className="w-full bg-zinc-100 h-4 rounded-full overflow-hidden p-0.5 border border-zinc-200">
+                    <div className="bg-blue-600 h-full rounded-full transition-all duration-500" style={{ width: `${myStats.pct}%` }} />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 font-medium">
+                    <span>{myStats.completed} realizadas de {myStats.total} atribuídas</span>
+                    <span>{myStats.scheduled} agendados • {myStats.awaitingSchedule} aguardando</span>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                        <Icon name="users" className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="font-bold text-sm text-zinc-950">Termômetro Geral da Turma</h3>
+                        <p className="text-xs text-zinc-500">Progresso total de todas as entrevistas da turma</p>
+                      </div>
+                    </div>
+                    <span className="text-xl font-extrabold text-emerald-700 shrink-0">{classStats.pct}%</span>
+                  </div>
+                  <div className="w-full bg-zinc-100 h-4 rounded-full overflow-hidden p-0.5 border border-zinc-200">
+                    <div className="bg-emerald-600 h-full rounded-full transition-all duration-500" style={{ width: `${classStats.pct}%` }} />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 font-medium">
+                    <span>{classStats.completed} realizadas de {classStats.total} inscritos</span>
+                    <span>{classStats.scheduled} agendados • {classStats.awaitingSchedule} aguardando</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Lista dos Meus Candidatos */}
+              <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-bold text-base text-zinc-950">Seus Candidatos ({filteredDashCandidates.length})</h3>
+                    <p className="text-xs text-zinc-500">Acompanhe a situação de agendamento, entre em contato via WhatsApp ou inicie a entrevista.</p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <Icon name="search" className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={dashSearchTerm}
+                        onChange={(e) => setDashSearchTerm(e.target.value)}
+                        placeholder="Buscar nome..."
+                        className="w-40 pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
+                      />
+                    </div>
+                    <select
+                      value={dashStatusFilter}
+                      onChange={(e) => setDashStatusFilter(e.target.value)}
+                      className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      <option value="todos">Todos ({myStats.total})</option>
+                      <option value="agendados">Agendados ({myStats.scheduled})</option>
+                      <option value="aguardando">Aguardando Agendamento ({myStats.awaitingSchedule})</option>
+                      <option value="realizadas">Entrevistas Realizadas ({myStats.completed})</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                        <th className="p-3.5">Candidato</th>
+                        <th className="p-3.5">WhatsApp</th>
+                        <th className="p-3.5">Situação</th>
+                        <th className="p-3.5 text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200">
+                      {filteredDashCandidates.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="p-8 text-center text-zinc-500 text-xs">Nenhum candidato encontrado.</td>
+                        </tr>
+                      ) : (
+                        filteredDashCandidates.map(cand => {
+                          const name = getCandidateName(cand);
+                          const photo = getCandidatePhoto(cand, questions);
+                          const phone = getCandidatePhone(cand);
+                          const badge = getMyScheduleBadge(cand);
+
+                          return (
+                            <tr key={cand.id} className="hover:bg-zinc-50/80">
+                              <td className="p-3.5">
+                                <div className="flex items-center gap-3">
+                                  {photo ? (
+                                    <img src={photo} alt={name} onClick={() => onOpenLightbox(photo, name)} className="w-9 h-9 rounded-full object-cover border cursor-zoom-in shrink-0" />
+                                  ) : (
+                                    <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">{name.slice(0, 2).toUpperCase()}</div>
+                                  )}
+                                  <span
+                                    onClick={() => setDetailModalCand(cand)}
+                                    className="font-semibold text-zinc-950 cursor-pointer hover:underline"
+                                  >
+                                    {name}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="p-3.5">
+                                <WhatsAppButton phone={phone} candidateName={name} compact />
+                              </td>
+                              <td className="p-3.5">
+                                <span className={badge.className}>{badge.label}</span>
+                              </td>
+                              <td className="p-3.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => openInterviewForm(cand)}
+                                  className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+                                >
+                                  {cand.interviewStatus === 'concluida' ? 'Editar Entrevista' : 'Entrevistar'}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
 
           {intTab === 'entrevistas' && (
             <div className="bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
