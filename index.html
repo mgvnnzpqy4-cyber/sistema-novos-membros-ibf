@@ -6931,6 +6931,689 @@ Observações: ${notesText || 'Nenhuma'}`;
       );
     }
 
+    // --- AGENDA DE ENTREVISTAS ---
+    function ScheduleAgendaView({
+      candidates,
+      interviewers,
+      saveCandidate,
+      showToast,
+      role,
+      currentCalendarDate,
+      setCurrentCalendarDate,
+      onSelectCandidate,
+      lockedInterviewerId = null
+    }) {
+      const [selectedInterviewerFilter, setSelectedInterviewerFilter] = useState(lockedInterviewerId || 'todos');
+      const [selectedDateFilter, setSelectedDateFilter] = useState('');
+      const [scheduleModalCand, setScheduleModalCand] = useState(null);
+      const [schedInterviewerId, setSchedInterviewerId] = useState('');
+      const [schedDate, setSchedDate] = useState('');
+      const [schedTime, setSchedTime] = useState('09:00');
+      const [schedLocation, setSchedLocation] = useState('Sala 01 - Presencial');
+      const [schedStatus, setSchedStatus] = useState('Agendado');
+      const [schedNotes, setSchedNotes] = useState('');
+
+      useEffect(() => {
+        if (lockedInterviewerId) {
+          setSelectedInterviewerFilter(lockedInterviewerId);
+        }
+      }, [lockedInterviewerId]);
+
+      const effectiveIntFilter = lockedInterviewerId || selectedInterviewerFilter;
+
+      const openScheduleModal = (cand) => {
+        setScheduleModalCand(cand);
+        setSchedInterviewerId(cand.interviewerId || lockedInterviewerId || (interviewers[0]?.id || ''));
+        setSchedDate(cand.schedule?.date || getLocalTodayStr());
+        setSchedTime(cand.schedule?.time || '09:00');
+        setSchedLocation(cand.schedule?.location || 'Sala 01 - Presencial');
+        setSchedStatus(cand.schedule?.status || 'Agendado');
+        setSchedNotes(cand.schedule?.notes || '');
+      };
+
+      const handleSaveSchedule = async (e) => {
+        e.preventDefault();
+        if (!scheduleModalCand) return;
+        const updatedCand = {
+          ...scheduleModalCand,
+          interviewerId: schedInterviewerId,
+          schedule: {
+            date: schedDate,
+            time: schedTime,
+            location: schedLocation.trim() || 'Presencial',
+            status: schedStatus,
+            notes: schedNotes.trim()
+          }
+        };
+        await saveCandidate(updatedCand);
+        setScheduleModalCand(null);
+        showToast('Agendamento salvo com sucesso!');
+      };
+
+      const filteredCandidates = useMemo(() => {
+        return (candidates || []).filter(c => {
+          if (effectiveIntFilter !== 'todos' && c.interviewerId !== effectiveIntFilter) return false;
+          if (selectedDateFilter && c.schedule?.date !== selectedDateFilter) return false;
+          return true;
+        });
+      }, [candidates, effectiveIntFilter, selectedDateFilter]);
+
+      const unscheduledCandidates = useMemo(() => {
+        return filteredCandidates.filter(c => !c.schedule?.date && c.interviewStatus !== 'concluida');
+      }, [filteredCandidates]);
+
+      const scheduledCandidates = useMemo(() => {
+        const list = filteredCandidates.filter(c => !!c.schedule?.date || c.interviewStatus === 'concluida');
+        list.sort((a, b) => {
+          const da = `${a.schedule?.date || '9999-99-99'} ${a.schedule?.time || '99:99'}`;
+          const dbStr = `${b.schedule?.date || '9999-99-99'} ${b.schedule?.time || '99:99'}`;
+          return da.localeCompare(dbStr);
+        });
+        return list;
+      }, [filteredCandidates]);
+
+      return (
+        <div className="space-y-6">
+          <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-200 pb-4">
+              <div>
+                <h2 className="text-lg font-bold text-zinc-950">Agenda de Entrevistas</h2>
+                <p className="text-xs text-zinc-500">Organize datas, horários, locais e entrevistadores dos candidatos.</p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {!lockedInterviewerId && (
+                  <select
+                    value={selectedInterviewerFilter}
+                    onChange={(e) => setSelectedInterviewerFilter(e.target.value)}
+                    className="bg-zinc-50 border border-zinc-300 rounded-xl px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer"
+                  >
+                    <option value="todos">Todos os Entrevistadores</option>
+                    {interviewers.map(int => (
+                      <option key={int.id} value={int.id}>{int.name}</option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={selectedDateFilter}
+                    onChange={(e) => setSelectedDateFilter(e.target.value)}
+                    className="bg-zinc-50 border border-zinc-300 rounded-xl px-3 py-2 text-xs font-semibold text-zinc-800 cursor-pointer"
+                  />
+                  {selectedDateFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDateFilter('')}
+                      className="px-2.5 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl cursor-pointer"
+                    >
+                      Limpar data
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {unscheduledCandidates.length > 0 && (
+              <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                    <Icon name="clock" className="w-4 h-4 text-amber-600" />
+                    <span>Aguardando Agendamento ({unscheduledCandidates.length})</span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {unscheduledCandidates.map(cand => {
+                    const cName = getCandidateName(cand);
+                    const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Sem entrevistador';
+                    return (
+                      <div key={cand.id} className="p-3.5 bg-white rounded-xl border border-amber-200 shadow-2xs flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span
+                            onClick={() => onSelectCandidate && onSelectCandidate(cand)}
+                            className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
+                          >
+                            {cName}
+                          </span>
+                          <span className="text-[11px] text-zinc-500 block truncate">{intName}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openScheduleModal(cand)}
+                          className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer shrink-0"
+                        >
+                          Agendar
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                    <th className="p-3.5">Data & Horário</th>
+                    <th className="p-3.5">Candidato</th>
+                    <th className="p-3.5">WhatsApp</th>
+                    <th className="p-3.5">Entrevistador</th>
+                    <th className="p-3.5">Local</th>
+                    <th className="p-3.5">Status</th>
+                    <th className="p-3.5 text-right">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200">
+                  {scheduledCandidates.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center text-zinc-500 text-xs">
+                        Nenhuma entrevista agendada para os filtros selecionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    scheduledCandidates.map(cand => {
+                      const cName = getCandidateName(cand);
+                      const cPhone = getCandidatePhone(cand);
+                      const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
+                      const dateFormatted = cand.schedule?.date ? cand.schedule.date.split('-').reverse().join('/') : 'Sem data';
+                      const timeFormatted = cand.schedule?.time || '';
+                      const schedStatusLabel = cand.interviewStatus === 'concluida'
+                        ? 'Concluída'
+                        : (cand.schedule?.status || 'Agendado');
+
+                      return (
+                        <tr key={cand.id} className="hover:bg-zinc-50/80">
+                          <td className="p-3.5 whitespace-nowrap">
+                            <span className="font-bold text-xs text-zinc-950 block">{dateFormatted}</span>
+                            {timeFormatted && <span className="text-[11px] text-zinc-500">{timeFormatted}</span>}
+                          </td>
+                          <td className="p-3.5">
+                            <span
+                              onClick={() => onSelectCandidate && onSelectCandidate(cand)}
+                              className="font-semibold text-zinc-950 cursor-pointer hover:underline"
+                            >
+                              {cName}
+                            </span>
+                          </td>
+                          <td className="p-3.5">
+                            <WhatsAppButton
+                              phone={cPhone}
+                              candidateName={cName}
+                              customMessage={`Olá ${cName}, paz do Senhor! Lembrando da sua entrevista de membresia na IBF agendada para ${dateFormatted}${timeFormatted ? ` às ${timeFormatted}` : ''}${cand.schedule?.location ? ` (${cand.schedule.location})` : ''}.`}
+                              compact
+                            />
+                          </td>
+                          <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
+                          <td className="p-3.5 text-xs text-zinc-600">{cand.schedule?.location || '-'}</td>
+                          <td className="p-3.5">
+                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                              schedStatusLabel === 'Concluída'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : schedStatusLabel === 'Reagendar' || schedStatusLabel === 'Faltou'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-sky-100 text-sky-800'
+                            }`}>
+                              {schedStatusLabel}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => openScheduleModal(cand)}
+                              className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer"
+                            >
+                              Editar Horário
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {scheduleModalCand && (
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
+              <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
+                  <div>
+                    <h3 className="font-bold text-base">Agendar Entrevista</h3>
+                    <p className="text-xs text-zinc-400">{getCandidateName(scheduleModalCand)}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleModalCand(null)}
+                    className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+                  >
+                    <Icon name="x-circle" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveSchedule} className="p-6 space-y-4 text-sm">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Entrevistador Responsável</label>
+                    <select
+                      required
+                      value={schedInterviewerId}
+                      onChange={(e) => setSchedInterviewerId(e.target.value)}
+                      disabled={!!lockedInterviewerId}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      <option value="">Selecione um entrevistador...</option>
+                      {interviewers.map(int => (
+                        <option key={int.id} value={int.id}>{int.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Data</label>
+                      <input
+                        type="date"
+                        required
+                        value={schedDate}
+                        onChange={(e) => setSchedDate(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Horário</label>
+                      <input
+                        type="time"
+                        required
+                        value={schedTime}
+                        onChange={(e) => setSchedTime(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Local / Link</label>
+                    <input
+                      type="text"
+                      value={schedLocation}
+                      onChange={(e) => setSchedLocation(e.target.value)}
+                      placeholder="Ex: Sala 01 - Presencial ou Google Meet"
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Status do Agendamento</label>
+                    <select
+                      value={schedStatus}
+                      onChange={(e) => setSchedStatus(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer"
+                    >
+                      <option value="Agendado">Agendado</option>
+                      <option value="Reagendar">Reagendar</option>
+                      <option value="Faltou">Faltou</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Observações do Agendamento</label>
+                    <input
+                      type="text"
+                      value={schedNotes}
+                      onChange={(e) => setSchedNotes(e.target.value)}
+                      placeholder="Observações opcionais..."
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setScheduleModalCand(null)}
+                      className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-xl cursor-pointer"
+                    >
+                      Salvar Agendamento
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // --- VISÃO DO ENTREVISTADOR ---
+    function InterviewerView({
+      currentUser,
+      candidates,
+      questions,
+      interviewQuestions,
+      interviewers,
+      saveCandidate,
+      showToast,
+      onOpenLightbox,
+      currentCalendarDate,
+      setCurrentCalendarDate,
+      activeClass,
+      lessons
+    }) {
+      const [intTab, setIntTab] = useState('entrevistas');
+      const [detailModalCand, setDetailModalCand] = useState(null);
+      const [evaluatingCand, setEvaluatingCand] = useState(null);
+      const [evalAnswers, setEvalAnswers] = useState({});
+      const [evalResult, setEvalResult] = useState('Aprovado');
+      const [evalNotes, setEvalNotes] = useState('');
+
+      const myCandidates = useMemo(() => {
+        return (candidates || []).filter(c => c.interviewerId === currentUser.id);
+      }, [candidates, currentUser.id]);
+
+      const openInterviewForm = (cand) => {
+        setEvaluatingCand(cand);
+        setEvalAnswers(cand.interviewAnswers || {});
+        setEvalResult(cand.evaluation && cand.evaluation !== 'Aguardando Entrevista' ? cand.evaluation : 'Aprovado');
+        setEvalNotes(cand.notes || '');
+      };
+
+      const handleSaveInterview = async (e) => {
+        e.preventDefault();
+        if (!evaluatingCand) return;
+        await saveCandidate({
+          ...evaluatingCand,
+          interviewStatus: 'concluida',
+          interviewAnswers: evalAnswers,
+          evaluation: evalResult,
+          notes: evalNotes.trim()
+        });
+        setEvaluatingCand(null);
+        showToast('Entrevista registrada com sucesso!');
+      };
+
+      return (
+        <div className="space-y-6">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 bg-white border border-zinc-200 rounded-2xl p-2 shadow-sm no-print">
+            {[
+              { id: 'entrevistas', label: `Suas Entrevistas (${myCandidates.length})`, icon: 'clipboard-check' },
+              { id: 'agenda', label: 'Minha Agenda', icon: 'calendar' },
+              { id: 'relatorios', label: 'Meus Relatórios', icon: 'printer' }
+            ].map(tab => {
+              const active = intTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setIntTab(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                    active ? 'bg-zinc-900 text-white shadow-xs' : 'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                  }`}
+                >
+                  <Icon name={tab.icon} className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {intTab === 'entrevistas' && (
+            <div className="bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
+              <div className="p-5 border-b border-zinc-200">
+                <h2 className="font-bold text-base text-zinc-950">Suas Entrevistas Atribuídas</h2>
+                <p className="text-xs text-zinc-500">Clique no nome do candidato para ver sua ficha de inscrição ou realize a entrevista.</p>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                      <th className="p-3.5">Candidato</th>
+                      <th className="p-3.5">WhatsApp</th>
+                      <th className="p-3.5">Vínculo</th>
+                      <th className="p-3.5">Agendamento</th>
+                      <th className="p-3.5">Parecer</th>
+                      <th className="p-3.5 text-right">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200">
+                    {myCandidates.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-8 text-center text-zinc-500 text-xs">
+                          Nenhum candidato atribuído a você nesta turma.
+                        </td>
+                      </tr>
+                    ) : (
+                      myCandidates.map(cand => {
+                        const cName = getCandidateName(cand);
+                        const cPhone = getCandidatePhone(cand);
+                        const photo = getCandidatePhoto(cand, questions);
+                        const spouse = cand.spouseId ? candidates.find(s => s.id === cand.spouseId) : null;
+                        const evalText = cand.evaluation || 'Aguardando Entrevista';
+
+                        return (
+                          <tr key={cand.id} className="hover:bg-zinc-50/80">
+                            <td className="p-3.5">
+                              <div className="flex items-center gap-3">
+                                {photo ? (
+                                  <img
+                                    src={photo}
+                                    alt={cName}
+                                    onClick={() => onOpenLightbox(photo, cName)}
+                                    className="w-9 h-9 rounded-full object-cover border cursor-zoom-in shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-9 h-9 rounded-full bg-zinc-200 text-zinc-700 flex items-center justify-center text-xs font-bold shrink-0">
+                                    {cName.slice(0, 2).toUpperCase()}
+                                  </div>
+                                )}
+                                <span
+                                  onClick={() => setDetailModalCand(cand)}
+                                  className="font-semibold text-zinc-950 cursor-pointer hover:underline"
+                                  title="Clique para abrir o cadastro do candidato"
+                                >
+                                  {cName}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="p-3.5">
+                              <WhatsAppButton phone={cPhone} candidateName={cName} compact />
+                            </td>
+                            <td className="p-3.5">
+                              {spouse ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailModalCand(spouse)}
+                                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 hover:bg-rose-200 transition cursor-pointer"
+                                >
+                                  <Icon name="heart" className="w-3 h-3 text-rose-600" />
+                                  <span>{getCandidateName(spouse).split(' ')[0]}</span>
+                                </button>
+                              ) : (
+                                <span className="text-xs text-zinc-400">Individual</span>
+                              )}
+                            </td>
+                            <td className="p-3.5 text-xs">
+                              {cand.schedule?.date ? (
+                                <span className="font-semibold text-zinc-800">
+                                  {cand.schedule.date.split('-').reverse().join('/')} às {cand.schedule.time}
+                                </span>
+                              ) : (
+                                <span className="text-zinc-400">Não agendado</span>
+                              )}
+                            </td>
+                            <td className="p-3.5">
+                              <span className={getEvaluationBadgeClass(evalText)}>{evalText}</span>
+                            </td>
+                            <td className="p-3.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => openInterviewForm(cand)}
+                                className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+                              >
+                                {cand.interviewStatus === 'concluida' ? 'Editar Entrevista' : 'Entrevistar'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {intTab === 'agenda' && (
+            <ScheduleAgendaView
+              candidates={myCandidates}
+              interviewers={interviewers}
+              saveCandidate={saveCandidate}
+              showToast={showToast}
+              role="entrevistador"
+              currentCalendarDate={currentCalendarDate}
+              setCurrentCalendarDate={setCurrentCalendarDate}
+              onSelectCandidate={(c) => setDetailModalCand(c)}
+              lockedInterviewerId={currentUser.id}
+            />
+          )}
+
+          {intTab === 'relatorios' && (
+            <AdminReportsTab
+              activeClass={activeClass}
+              candidates={myCandidates}
+              interviewers={interviewers}
+              questions={questions}
+              interviewQuestions={interviewQuestions}
+              showToast={showToast}
+              saveCandidate={saveCandidate}
+              lockedInterviewerId={currentUser.id}
+              lockedInterviewerName={currentUser.name}
+            />
+          )}
+
+          {detailModalCand && (
+            <CandidateDetailModal
+              candidate={detailModalCand}
+              questions={questions}
+              candidates={candidates}
+              lessons={lessons}
+              activeClass={activeClass}
+              onClose={() => setDetailModalCand(null)}
+              onSelectCandidate={(c) => setDetailModalCand(c)}
+              onOpenLightbox={onOpenLightbox}
+              saveCandidate={saveCandidate}
+              showToast={showToast}
+              interviewQuestions={interviewQuestions}
+            />
+          )}
+
+          {evaluatingCand && (
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
+              <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
+                  <div>
+                    <h3 className="font-bold text-base">Entrevista: {getCandidateName(evaluatingCand)}</h3>
+                    <p className="text-xs text-zinc-400">Preencha os critérios e registre o parecer final.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEvaluatingCand(null)}
+                    className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+                  >
+                    <Icon name="x-circle" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveInterview} className="p-6 overflow-y-auto space-y-4 text-sm flex-1">
+                  {interviewQuestions.map(iq => (
+                    <div key={iq.id} className="space-y-1.5">
+                      <label className="block text-xs font-bold text-zinc-800">
+                        {iq.label} {iq.required && <span className="text-red-600">*</span>}
+                      </label>
+                      {iq.type === 'select' ? (
+                        <select
+                          required={iq.required}
+                          value={evalAnswers[iq.id] || ''}
+                          onChange={(e) => setEvalAnswers(prev => ({ ...prev, [iq.id]: e.target.value }))}
+                          className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer"
+                        >
+                          <option value="">Selecione...</option>
+                          {(iq.options || []).map((opt, idx) => (
+                            <option key={idx} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <textarea
+                          rows={3}
+                          required={iq.required}
+                          value={evalAnswers[iq.id] || ''}
+                          onChange={(e) => setEvalAnswers(prev => ({ ...prev, [iq.id]: e.target.value }))}
+                          placeholder="Escreva suas anotações..."
+                          className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
+                        />
+                      )}
+                    </div>
+                  ))}
+
+                  <div className="pt-3 border-t border-zinc-200 space-y-3">
+                    <div>
+                      <label className="block text-xs font-bold text-zinc-800 mb-1">Parecer Final</label>
+                      <select
+                        required
+                        value={evalResult}
+                        onChange={(e) => setEvalResult(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        <option value="Aprovado">Aprovado</option>
+                        <option value="Aprovado: Batismo">Aprovado: Batismo</option>
+                        <option value="Aprovado: Discipulado">Aprovado: Discipulado</option>
+                        <option value="Aprovado: Batismo e Discipulado">Aprovado: Batismo e Discipulado</option>
+                        <option value="Reprovado">Reprovado</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-zinc-800 mb-1">Resumo / Observações Finais</label>
+                      <textarea
+                        rows={3}
+                        value={evalNotes}
+                        onChange={(e) => setEvalNotes(e.target.value)}
+                        placeholder="Observações gerais da entrevista..."
+                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200">
+                    <button
+                      type="button"
+                      onClick={() => setEvaluatingCand(null)}
+                      className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl cursor-pointer shadow-sm"
+                    >
+                      Salvar Entrevista
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
     ReactDOM.createRoot(document.getElementById('root')).render(<App />);
   </script>
 </body>
