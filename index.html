@@ -3351,6 +3351,11 @@
       const [formsSubTab, setFormsSubTab] = useState('inscricao');
       const [candidateToDelete, setCandidateToDelete] = useState(null);
       const [showAttendanceQrModal, setShowAttendanceQrModal] = useState(false);
+      const [collapsedKanbanCols, setCollapsedKanbanCols] = useState({});
+
+      const toggleKanbanCol = (colKey) => {
+        setCollapsedKanbanCols(prev => ({ ...prev, [colKey]: !prev[colKey] }));
+      };
 
       useEffect(() => {
         if (isOrganizerRole && adminTab === 'dashboard') {
@@ -3909,73 +3914,150 @@
                 ) : (
                   /* KANBAN VIEW */
                   <div className="space-y-4">
-                    <div className="border-b border-zinc-200 pb-3">
-                      <h3 className="text-base font-bold text-zinc-950">Visualização em Kanban</h3>
-                      <p className="text-xs text-zinc-500">Acompanhe o fluxo por status e entrevistadores.</p>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200 pb-3">
+                      <div>
+                        <h3 className="text-base font-bold text-zinc-950">Visualização em Kanban</h3>
+                        <p className="text-xs text-zinc-500">Acompanhe o fluxo por status e entrevistadores. Clique no ícone de recolher para minimizar cada quadro.</p>
+                      </div>
+                      {Object.values(collapsedKanbanCols).some(Boolean) && (
+                        <button
+                          type="button"
+                          onClick={() => setCollapsedKanbanCols({})}
+                          className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold rounded-lg transition cursor-pointer self-start sm:self-auto"
+                        >
+                          Expandir Todos
+                        </button>
+                      )}
                     </div>
 
-                    <div className="flex gap-4 overflow-x-auto pb-4">
+                    <div className="flex gap-4 overflow-x-auto pb-4 items-stretch">
                       {/* Coluna Aguardando direcionamento (Não Atribuídos) */}
-                      <div className="w-60 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3">
-                        {(() => {
-                          const list = candidates.filter(c => !c.interviewerId && c.interviewStatus !== 'concluida' && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
+                      {(() => {
+                        const colKey = 'unassigned';
+                        const isCollapsed = !!collapsedKanbanCols[colKey];
+                        const list = candidates.filter(c => !c.interviewerId && c.interviewStatus !== 'concluida' && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
+
+                        if (isCollapsed) {
                           return (
-                            <>
-                              <div className="border-b border-zinc-200 pb-2 flex items-center justify-between">
-                                <span className="font-bold text-xs uppercase text-zinc-700">Aguardando direcionamento</span>
-                                <span className="text-[10px] font-bold bg-zinc-200 px-1.5 py-0.5 rounded">{list.length}</span>
+                            <div
+                              onClick={() => toggleKanbanCol(colKey)}
+                              title="Clique para expandir: Aguardando direcionamento"
+                              className="w-12 shrink-0 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px]"
+                            >
+                              <div className="flex flex-col items-center gap-2">
+                                <Icon name="chevron-right" className="w-4 h-4 text-zinc-600" />
+                                <span className="text-[10px] font-bold bg-zinc-200 text-zinc-800 px-1.5 py-0.5 rounded">{list.length}</span>
                               </div>
-                              <div className="space-y-2 overflow-y-auto max-h-[60vh]">
-                                {list.length === 0 ? (
-                                  <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
-                                ) : (
-                                  list.map(cand => (
-                                    <div key={cand.id} className="p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-2">
-                                      <div className="flex items-center justify-between gap-1">
-                                        <span 
-                                          onClick={() => setSelectedCandidateDetail(cand)}
-                                          className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
-                                        >
-                                          {getCandidateName(cand)}
-                                        </span>
-                                        <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
-                                      </div>
-                                      <select
-                                        value=""
-                                        onChange={(e) => {
-                                          if (e.target.value) {
-                                            saveCandidate({ ...cand, interviewerId: e.target.value });
-                                            showToast('Entrevistador atribuído!');
-                                          }
-                                        }}
-                                        className="text-[10px] bg-zinc-100 border border-zinc-300 rounded px-1.5 py-1 font-semibold cursor-pointer w-full"
-                                      >
-                                        <option value="">Atribuir entrevistador...</option>
-                                        {interviewers.map(int => (
-                                          <option key={int.id} value={int.id}>{int.name}</option>
-                                        ))}
-                                      </select>
-                                    </div>
-                                  ))
-                                )}
-                              </div>
-                            </>
+                              <span
+                                style={{ writingMode: 'vertical-rl' }}
+                                className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-zinc-700 whitespace-nowrap my-auto"
+                              >
+                                Aguardando direcionamento
+                              </span>
+                            </div>
                           );
-                        })()}
-                      </div>
+                        }
+
+                        return (
+                          <div className="w-60 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
+                            <div className="border-b border-zinc-200 pb-2 flex items-center justify-between gap-1.5">
+                              <span className="font-bold text-xs uppercase text-zinc-700 truncate">Aguardando direcionamento</span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <span className="text-[10px] font-bold bg-zinc-200 px-1.5 py-0.5 rounded">{list.length}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleKanbanCol(colKey)}
+                                  title="Recolher quadro"
+                                  className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 rounded transition cursor-pointer"
+                                >
+                                  <Icon name="chevrons-left" className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="space-y-2 overflow-y-auto max-h-[60vh]">
+                              {list.length === 0 ? (
+                                <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
+                              ) : (
+                                list.map(cand => (
+                                  <div key={cand.id} className="p-2.5 bg-white rounded-lg border border-zinc-200 shadow-xs space-y-2">
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span 
+                                        onClick={() => setSelectedCandidateDetail(cand)}
+                                        className="font-bold text-xs text-zinc-950 block truncate cursor-pointer hover:underline"
+                                      >
+                                        {getCandidateName(cand)}
+                                      </span>
+                                      <WhatsAppButton phone={getCandidatePhone(cand)} candidateName={getCandidateName(cand)} compact />
+                                    </div>
+                                    <select
+                                      value=""
+                                      onChange={(e) => {
+                                        if (e.target.value) {
+                                          saveCandidate({ ...cand, interviewerId: e.target.value });
+                                          showToast('Entrevistador atribuído!');
+                                        }
+                                      }}
+                                      className="text-[10px] bg-zinc-100 border border-zinc-300 rounded px-1.5 py-1 font-semibold cursor-pointer w-full"
+                                    >
+                                      <option value="">Atribuir entrevistador...</option>
+                                      {interviewers.map(int => (
+                                        <option key={int.id} value={int.id}>{int.name}</option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* Colunas por Entrevistador */}
                       {interviewers.map(int => {
+                        const colKey = `int-${int.id}`;
+                        const isCollapsed = !!collapsedKanbanCols[colKey];
                         const list = candidates.filter(c => c.interviewerId === int.id && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou');
                         const concluded = list.filter(c => c.interviewStatus === 'concluida').length;
                         const pct = list.length > 0 ? Math.round((concluded / list.length) * 100) : 0;
 
-                        return (
-                          <div key={int.id} className="w-64 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3">
-                            <div className="border-b border-zinc-200 pb-2 space-y-1.5">
-                              <div className="flex items-center justify-between">
-                                <span className="font-bold text-xs uppercase text-zinc-800 truncate">{int.name}</span>
+                        if (isCollapsed) {
+                          return (
+                            <div
+                              key={int.id}
+                              onClick={() => toggleKanbanCol(colKey)}
+                              title={`Clique para expandir: ${int.name}`}
+                              className="w-12 shrink-0 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px]"
+                            >
+                              <div className="flex flex-col items-center gap-2">
+                                <Icon name="chevron-right" className="w-4 h-4 text-zinc-600" />
                                 <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                              </div>
+                              <span
+                                style={{ writingMode: 'vertical-rl' }}
+                                className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-zinc-800 whitespace-nowrap my-auto"
+                              >
+                                {int.name}
+                              </span>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={int.id} className="w-64 shrink-0 bg-zinc-50 border border-zinc-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
+                            <div className="border-b border-zinc-200 pb-2 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="font-bold text-xs uppercase text-zinc-800 truncate">{int.name}</span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleKanbanCol(colKey)}
+                                    title="Recolher quadro"
+                                    className="p-1 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/70 rounded transition cursor-pointer"
+                                  >
+                                    <Icon name="chevrons-left" className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
                               <div className="w-full bg-zinc-200 h-1.5 rounded-full overflow-hidden">
                                 <div className="bg-emerald-600 h-full rounded-full" style={{ width: `${pct}%` }} />
@@ -4009,38 +4091,70 @@
                       })}
 
                       {/* Coluna Reagendar / Faltou */}
-                      <div className="w-60 shrink-0 bg-red-50/50 border border-red-200 rounded-xl p-3 flex flex-col space-y-3">
-                        {(() => {
-                          const list = candidates.filter(c => c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou');
+                      {(() => {
+                        const colKey = 'reschedule';
+                        const isCollapsed = !!collapsedKanbanCols[colKey];
+                        const list = candidates.filter(c => c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou');
+
+                        if (isCollapsed) {
                           return (
-                            <>
-                              <div className="border-b border-red-200 pb-2 flex items-center justify-between">
-                                <span className="font-bold text-xs uppercase text-red-800">Reagendar / Faltou</span>
+                            <div
+                              onClick={() => toggleKanbanCol(colKey)}
+                              title="Clique para expandir: Reagendar / Faltou"
+                              className="w-12 shrink-0 bg-red-50 hover:bg-red-100/80 border border-red-200 rounded-xl p-2.5 flex flex-col items-center justify-between gap-3 cursor-pointer transition min-h-[260px]"
+                            >
+                              <div className="flex flex-col items-center gap-2">
+                                <Icon name="chevron-right" className="w-4 h-4 text-red-700" />
                                 <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
                               </div>
-                              <div className="space-y-2 overflow-y-auto max-h-[60vh]">
-                                {list.length === 0 ? (
-                                  <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
-                                ) : (
-                                  list.map(cand => (
-                                    <div key={cand.id} onClick={() => setSelectedCandidateDetail(cand)} className="p-2.5 bg-white rounded-lg border border-red-200 shadow-xs space-y-1.5 cursor-pointer">
-                                      <div className="flex items-center justify-between">
-                                        <span className="font-bold text-xs text-zinc-950 truncate">{getCandidateName(cand)}</span>
-                                        <span className="text-[9px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">
-                                          {cand.schedule?.status}
-                                        </span>
-                                      </div>
-                                      <span className="text-[10px] text-red-600 block truncate">
-                                        {cand.schedule?.notes || 'Precisa remarcar'}
+                              <span
+                                style={{ writingMode: 'vertical-rl' }}
+                                className="rotate-180 font-bold text-[11px] uppercase tracking-wider text-red-800 whitespace-nowrap my-auto"
+                              >
+                                Reagendar / Faltou
+                              </span>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="w-60 shrink-0 bg-red-50/50 border border-red-200 rounded-xl p-3 flex flex-col space-y-3 transition-all">
+                            <div className="border-b border-red-200 pb-2 flex items-center justify-between gap-1.5">
+                              <span className="font-bold text-xs uppercase text-red-800 truncate">Reagendar / Faltou</span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <span className="text-[10px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">{list.length}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleKanbanCol(colKey)}
+                                  title="Recolher quadro"
+                                  className="p-1 text-red-600 hover:text-red-900 hover:bg-red-100 rounded transition cursor-pointer"
+                                >
+                                  <Icon name="chevrons-left" className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="space-y-2 overflow-y-auto max-h-[60vh]">
+                              {list.length === 0 ? (
+                                <p className="text-[11px] text-zinc-400 text-center py-4">Nenhum candidato.</p>
+                              ) : (
+                                list.map(cand => (
+                                  <div key={cand.id} onClick={() => setSelectedCandidateDetail(cand)} className="p-2.5 bg-white rounded-lg border border-red-200 shadow-xs space-y-1.5 cursor-pointer">
+                                    <div className="flex items-center justify-between">
+                                      <span className="font-bold text-xs text-zinc-950 truncate">{getCandidateName(cand)}</span>
+                                      <span className="text-[9px] font-bold bg-red-100 text-red-800 px-1.5 py-0.5 rounded">
+                                        {cand.schedule?.status}
                                       </span>
                                     </div>
-                                  ))
-                                )}
-                              </div>
-                            </>
-                          );
-                        })()}
-                      </div>
+                                    <span className="text-[10px] text-red-600 block truncate">
+                                      {cand.schedule?.notes || 'Precisa remarcar'}
+                                    </span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 )}
