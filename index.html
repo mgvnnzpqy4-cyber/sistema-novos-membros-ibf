@@ -4506,6 +4506,7 @@
                   const jMap = cand.absenceJustifications || {};
                   Object.entries(jMap).forEach(([lId, jData]) => {
                     if (!jData || !jData.reason) return;
+                    if (jData.status === 'aceita' || cand.attendance?.[lId] === 'justificado') return;
                     const lessonObj = lessons.find(l => l.id === lId);
                     allJustifications.push({
                       cand,
@@ -4538,7 +4539,7 @@
                   };
                   const updatedAttendance = { ...(cand.attendance || {}) };
                   if (decision === 'aceita') {
-                    // Ao aceitar, marca como 'justificado', o que não contabiliza como falta
+                    // Ao aceitar, marca como 'justificado' e remove da lista de análise
                     updatedAttendance[lessonId] = 'justificado';
                   } else if (decision === 'recusada') {
                     // Ao recusar, contabiliza como falta (false) se ainda não estava marcado como presente
@@ -4555,7 +4556,7 @@
 
                   showToast(
                     decision === 'aceita'
-                      ? `Justificativa de ${getCandidateName(cand)} aceita! Não será contada como falta.`
+                      ? `Justificativa de ${getCandidateName(cand)} aceita e removida da análise!`
                       : `Justificativa de ${getCandidateName(cand)} recusada.`
                   );
                 };
