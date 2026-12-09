@@ -7950,6 +7950,16 @@ Observações: ${notesText || 'Nenhuma'}`;
       const [newSlotStart, setNewSlotStart] = useState('08:00');
       const [newSlotEnd, setNewSlotEnd] = useState('12:00');
       const [availNotes, setAvailNotes] = useState(liveUser?.availability?.notes || '');
+      const [isSavingAvail, setIsSavingAvail] = useState(false);
+
+      const savedSlotsList = useMemo(() => {
+        try {
+          const parsed = JSON.parse(savedSlotsSnapshot || '[]');
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      }, [savedSlotsSnapshot]);
 
       useEffect(() => {
         const normalized = normalizeSpecificSlots(liveUser?.availability);
@@ -7998,21 +8008,39 @@ Observações: ${notesText || 'Nenhuma'}`;
       };
 
       const handleAddSpecificSlot = () => {
-        if (!newSpecificDate) {
-          showToast('Selecione uma data primeiro.', 'error');
+        const cleanDate = (newSpecificDate || '').trim();
+        const cleanStart = (newSlotStart || '').trim();
+        const cleanEnd = (newSlotEnd || '').trim();
+
+        if (!cleanDate) {
+          showToast('Selecione uma data específica primeiro.', 'error');
           return;
         }
-        if (newSlotStart >= newSlotEnd) {
+        if (!cleanStart || !cleanEnd) {
+          showToast('Preencha o horário inicial e o horário final.', 'error');
+          return;
+        }
+        if (cleanStart >= cleanEnd) {
           showToast('O horário final deve ser maior que o horário inicial.', 'error');
           return;
         }
+
+        const [sh, sm] = cleanStart.split(':').map(Number);
+        const [eh, em] = cleanEnd.split(':').map(Number);
+        const totalMinutes = (eh * 60 + (em || 0)) - (sh * 60 + (sm || 0));
+        if (totalMinutes < 60) {
+          showToast('Informe um intervalo de pelo menos 1 hora (60 minutos).', 'error');
+          return;
+        }
+
         setAvailSlots(prev => {
-          const filtered = prev.filter(s => !(s.date === newSpecificDate && s.startTime === newSlotStart && s.endTime === newSlotEnd));
-          return [...filtered, { date: newSpecificDate, startTime: newSlotStart, endTime: newSlotEnd }].sort((a, b) =>
+          const withoutOverlap = prev.filter(s => !(s.date === cleanDate && s.startTime === cleanStart && s.endTime === cleanEnd));
+          return [...withoutOverlap, { date: cleanDate, startTime: cleanStart, endTime: cleanEnd }].sort((a, b) =>
             `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`)
           );
         });
         setNewSpecificDate('');
+        showToast(`Horário ${cleanStart} às ${cleanEnd} adicionado em ${cleanDate.split('-').reverse().join('/')}. Clique em "Salvar Disponibilidade" para confirmar.`);
       };
 
       const handleRemoveSpecificSlot = (idx) => {
@@ -8022,18 +8050,52 @@ Observações: ${notesText || 'Nenhuma'}`;
       const handleSaveAvailability = async (e) => {
         e.preventDefault();
         if (!saveUser) return;
-        await saveUser({
-          ...liveUser,
-          availability: {
-            specificSlots: availSlots,
-            specificDates: Array.from(new Set(availSlots.map(s => s.date))),
-            startTime: availSlots[0]?.startTime || '08:00',
-            endTime: availSlots[0]?.endTime || '18:00',
-            notes: availNotes.trim()
+
+        let slotsToSave = [...availSlots];
+        const cleanDate = (newSpecificDate || '').trim();
+        const cleanStart = (newSlotStart || '').trim();
+        const cleanEnd = (newSlotEnd || '').trim();
+
+        if (cleanDate && cleanStart && cleanEnd && cleanStart < cleanEnd) {
+          const [sh, sm] = cleanStart.split(':').map(Number);
+          const [eh, em] = cleanEnd.split(':').map(Number);
+          if ((eh * 60 + (em || 0)) - (sh * 60 + (sm || 0)) >= 60) {
+            const exists = slotsToSave.some(s => s.date === cleanDate && s.startTime === cleanStart && s.endTime === cleanEnd);
+            if (!exists) {
+              slotsToSave = [...slotsToSave, { date: cleanDate, startTime: cleanStart, endTime: cleanEnd }].sort((a, b) =>
+                `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`)
+              );
+              setAvailSlots(slotsToSave);
+              setNewSpecificDate('');
+            }
           }
-        });
-        setSavedSlotsSnapshot(JSON.stringify(availSlots));
-        showToast('Disponibilidade salva com sucesso!');
+        }
+
+        try {
+          setIsSavingAvail(true);
+          const baseUser = {
+            ...currentUser,
+            ...liveUser,
+            id: liveUser?.id || currentUser.id
+          };
+          await saveUser({
+            ...baseUser,
+            availability: {
+              specificSlots: slotsToSave,
+              specificDates: Array.from(new Set(slotsToSave.map(s => s.date))),
+              startTime: slotsToSave[0]?.startTime || '08:00',
+              endTime: slotsToSave[0]?.endTime || '18:00',
+              notes: (availNotes || '').trim()
+            }
+          });
+          setSavedSlotsSnapshot(JSON.stringify(slotsToSave));
+          showToast('Disponibilidade salva com sucesso!');
+        } catch (err) {
+          console.error('Erro ao salvar disponibilidade:', err);
+          showToast('Não foi possível salvar a disponibilidade.', 'error');
+        } finally {
+          setIsSavingAvail(false);
+        }
       };
 
       const openInterviewForm = (cand) => {
@@ -8357,15 +8419,7 @@ Observações: ${notesText || 'Nenhuma'}`;
                         const [eh, em] = (slot.endTime || '12:00').split(':').map(Number);
                         const blocksCount = Math.max(0, Math.floor(((eh * 60 + (em || 0)) - (sh * 60 + (sm || 0))) / 60));
 
-                        const savedList = useMemo(() => {
-                          try {
-                            return JSON.parse(savedSlotsSnapshot || '[]');
-                          } catch {
-                            return [];
-                          }
-                        }, [savedSlotsSnapshot]);
-
-                        const isSavedSlot = savedList.some(
+                        const isSavedSlot = savedSlotsList.some(
                           (s) => s.date === slot.date && s.startTime === slot.startTime && s.endTime === slot.endTime
                         );
 
@@ -8428,10 +8482,11 @@ Observações: ${notesText || 'Nenhuma'}`;
                 <div className="flex justify-end pt-2">
                   <button
                     type="submit"
-                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-sm flex items-center gap-2"
+                    disabled={isSavingAvail}
+                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-sm flex items-center gap-2"
                   >
                     <Icon name="check-circle-2" className="w-4 h-4" />
-                    <span>Salvar Disponibilidade</span>
+                    <span>{isSavingAvail ? 'Salvando...' : 'Salvar Disponibilidade'}</span>
                   </button>
                 </div>
               </form>
