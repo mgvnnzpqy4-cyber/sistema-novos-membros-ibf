@@ -379,9 +379,11 @@
     };
 
     const isLessonCompiled = (lesson, cand) => {
+      if (lesson?.happened === false) return false;
+      if (lesson?.happened === true) return true;
       const val = cand?.attendance?.[lesson.id];
       if (val === true || val === false || val === 'justificado') return true;
-      if (!lesson?.date) return true;
+      if (!lesson?.date) return false;
       return lesson.date <= getLocalTodayStr();
     };
 
@@ -389,20 +391,27 @@
       if (!cand?.attendance) return true;
       const val = cand.attendance[lessonId];
       if (val === false) return false;
-      if (val === 'justificado') return true;
       return true;
     };
 
     const calculateAttendanceStats = (cand, lessons) => {
       const allLessons = lessons || [];
+      const totalLessons = allLessons.length;
       const compiledLessons = allLessons.filter(l => isLessonCompiled(l, cand));
       const totalCompiled = compiledLessons.length;
-      const attendedCount = compiledLessons.filter(l => isLessonAttended(cand, l.id)).length;
-      const percent = totalCompiled > 0 ? Math.round((attendedCount / totalCompiled) * 100) : 100;
+      // Contabiliza faltas tanto nas aulas compiladas quanto em qualquer aula explicitamente marcada como false
+      const absenceCount = allLessons.filter(l => cand?.attendance?.[l.id] === false).length;
+      const baseDenominator = totalLessons > 0 ? totalLessons : totalCompiled;
+      const attendedCount = Math.max(0, baseDenominator - absenceCount);
+      // Todos partem de 100% e a frequência diminui proporcionalmente conforme o total de aulas da turma
+      const percent = baseDenominator > 0
+        ? Math.max(0, Math.round(((baseDenominator - absenceCount) / baseDenominator) * 100))
+        : 100;
       return {
-        totalLessons: allLessons.length,
-        totalCompiled,
+        totalLessons,
+        totalCompiled: baseDenominator,
         attendedCount,
+        absenceCount,
         percent
       };
     };
@@ -2654,7 +2663,7 @@
                     <span className={`text-xs font-extrabold ${isLowAttendance && !candidate.attendanceJustified ? 'text-red-600' : 'text-emerald-700'}`}>
                       {totalCompiled === 0
                         ? `100% Inicial (${totalLessons} aulas aguardando)`
-                        : `${percent}% (${attendedCount}/${totalCompiled} compiladas)`}
+                        : `${percent}% (${attendedCount}/${totalCompiled} aulas)`}
                     </span>
                   </div>
                   <div className="w-full bg-zinc-200 h-2 rounded-full overflow-hidden">
@@ -3427,11 +3436,33 @@
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-sm text-orange-700">Aula #{lesson.number}</span>
                             <span className="text-xs font-semibold text-zinc-500">({lesson.date ? lesson.date.split('-').reverse().join('/') : 'Sem data'})</span>
+                            {lesson.happened && (
+                              <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
+                                Aula Realizada
+                              </span>
+                            )}
                           </div>
                           <h4 className="font-bold text-base text-zinc-950">{lesson.title}</h4>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="inline-flex items-center gap-2 cursor-pointer select-none bg-white border border-zinc-200 px-3 py-1.5 rounded-lg shadow-2xs">
+                            <span className="text-xs font-semibold text-zinc-700">Aula aconteceu</span>
+                            <span className="relative inline-flex items-center">
+                              <input
+                                type="checkbox"
+                                checked={!!lesson.happened}
+                                onChange={async (e) => {
+                                  const nextHappened = e.target.checked;
+                                  await saveLesson({ ...lesson, happened: nextHappened });
+                                  showToast(nextHappened ? `Aula #${lesson.number} marcada como realizada!` : `Aula #${lesson.number} marcada como pendente.`);
+                                }}
+                                className="sr-only peer"
+                              />
+                              <span className="w-9 h-5 bg-zinc-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></span>
+                            </span>
+                          </label>
+
                           <button
                             type="button"
                             onClick={() => markAllPresent(lesson.id)}
@@ -3524,7 +3555,7 @@
                       candidates.map(cand => {
                         const name = getCandidateName(cand);
                         const phone = getCandidatePhone(cand);
-                        const { totalLessons: totalL, totalCompiled, attendedCount: attendedC, percent: pct } = calculateAttendanceStats(cand, lessons);
+                        const { totalLessons: totalL, totalCompiled, attendedCount: attendedC, absenceCount, percent: pct } = calculateAttendanceStats(cand, lessons);
                         const threshold = activeClass?.attendanceThreshold ?? 60;
                         const isOk = totalCompiled === 0 || pct >= threshold;
 
@@ -3540,8 +3571,8 @@
                             </td>
                             <td className="p-3.5 text-xs font-semibold text-zinc-800">
                               {totalCompiled === 0
-                                ? `Aguardando aulas (${totalL} agendadas)`
-                                : `${attendedC} de ${totalCompiled} aulas compiladas`}
+                                ? `100% Inicial (${totalL} aulas ainda não realizadas)`
+                                : `${attendedC} de ${totalCompiled} aulas (${absenceCount} ${absenceCount === 1 ? 'falta' : 'faltas'})`}
                             </td>
                             <td className="p-3.5">
                               <div className="flex items-center gap-2">
@@ -4010,6 +4041,21 @@
         return list;
       }, [candidates, searchTerm, coupleFilter, interviewerFilter, statusFilter, sortBy, lessons, activeClass]);
 
+      const pendingJustificationsCount = useMemo(() => {
+        let count = 0;
+        (candidates || []).forEach(cand => {
+          const jMap = cand.absenceJustifications || {};
+          Object.entries(jMap).forEach(([lId, jData]) => {
+            if (!jData || !jData.reason) return;
+            if (jData.status === 'aceita' || cand.attendance?.[lId] === 'justificado') return;
+            if ((jData.status || 'pendente') === 'pendente') {
+              count++;
+            }
+          });
+        });
+        return count;
+      }, [candidates]);
+
       if (isOrganizerRole) {
         return (
           <OrganizerDashboardView
@@ -4072,7 +4118,7 @@
             {[
               { id: 'dashboard', label: 'Dashboard & Inscrições', icon: 'bar-chart-3' },
               { id: 'agenda', label: 'Agenda & Kanban', icon: 'calendar' },
-              { id: 'aulas', label: `Aulas & Frequência (${lessons.length})`, icon: 'book-open' },
+              { id: 'aulas', label: `Aulas & Frequência (${pendingJustificationsCount})`, icon: 'book-open' },
               { id: 'formulario', label: 'Formulários', icon: 'file-text' },
               { id: 'turmas', label: `Turmas (${classes.length})`, icon: 'layers' },
               { id: 'usuarios', label: `Equipe & Usuários (${users.length})`, icon: 'users' },
@@ -4835,12 +4881,35 @@
                 ) : (
                   <div className="space-y-3">
                     {lessons.map(l => (
-                      <div key={l.id} className="p-4 rounded-xl border border-zinc-200 flex items-center justify-between gap-3 bg-zinc-50">
+                      <div key={l.id} className="p-4 rounded-xl border border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-50">
                         <div>
-                          <span className="font-bold text-sm text-orange-700">Aula #{l.number}: {l.title}</span>
-                          <span className="text-xs text-zinc-500 block">Data: {l.date ? l.date.split('-').reverse().join('/') : 'Sem data'}</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-sm text-orange-700">Aula #{l.number}: {l.title}</span>
+                            {l.happened && (
+                              <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
+                                Aconteceu
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-xs text-zinc-500 block mt-0.5">Data: {l.date ? l.date.split('-').reverse().join('/') : 'Sem data'}</span>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0">
+                          <label className="inline-flex items-center gap-2 cursor-pointer select-none bg-white border border-zinc-200 px-3 py-1.5 rounded-lg shadow-2xs">
+                            <span className="text-xs font-semibold text-zinc-700">Aconteceu</span>
+                            <span className="relative inline-flex items-center">
+                              <input
+                                type="checkbox"
+                                checked={!!l.happened}
+                                onChange={async (e) => {
+                                  const nextHappened = e.target.checked;
+                                  await saveLesson({ ...l, happened: nextHappened });
+                                  showToast(nextHappened ? `Aula #${l.number} marcada como realizada!` : `Aula #${l.number} marcada como pendente.`);
+                                }}
+                                className="sr-only peer"
+                              />
+                              <span className="w-9 h-5 bg-zinc-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></span>
+                            </span>
+                          </label>
                           <button
                             type="button"
                             onClick={() => openAdminEditLessonModal(l)}
@@ -8497,7 +8566,11 @@ Observações: ${notesText || 'Nenhuma'}`;
                     >
                       <option value="">Escolha um candidato...</option>
                       {(candidates || [])
-                        .filter(c => c.interviewStatus !== 'concluida')
+                        .filter(c => {
+                          if (c.interviewStatus === 'concluida') return false;
+                          const hasActiveSchedule = !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou';
+                          return !hasActiveSchedule;
+                        })
                         .map(c => {
                           const hasSpouse = !!(c.spouseId && (candidates || []).some(s => s.id === c.spouseId));
                           const spouseFirst = hasSpouse
@@ -8505,7 +8578,7 @@ Observações: ${notesText || 'Nenhuma'}`;
                             : '';
                           return (
                             <option key={c.id} value={c.id}>
-                              {getCandidateName(c)} {hasSpouse ? `(Casal c/ ${spouseFirst})` : ''} {c.schedule?.date ? `— ${c.schedule.date.split('-').reverse().join('/')}` : '— Sem horário'}
+                              {getCandidateName(c)} {hasSpouse ? `(Casal c/ ${spouseFirst})` : ''} — Sem horário
                             </option>
                           );
                         })}
@@ -8714,8 +8787,31 @@ Observações: ${notesText || 'Nenhuma'}`;
       const [evalAnswers, setEvalAnswers] = useState({});
       const [evalResult, setEvalResult] = useState('Aprovado');
       const [evalNotes, setEvalNotes] = useState('');
-      const [pullSearchTerm, setPullSearchTerm] = useState('');
       const [showPullModal, setShowPullModal] = useState(false);
+      const [pullSearchTerm, setPullSearchTerm] = useState('');
+
+      const unassignedCandidates = useMemo(() => {
+        return (candidates || []).filter(c => {
+          if (c.interviewerId || c.interviewStatus === 'concluida') return false;
+          const term = pullSearchTerm.trim().toLowerCase();
+          if (!term) return true;
+          const name = getCandidateName(c).toLowerCase();
+          const phone = getCandidatePhone(c).toLowerCase();
+          return name.includes(term) || phone.includes(term);
+        });
+      }, [candidates, pullSearchTerm]);
+
+      const handlePullCandidate = async (cand) => {
+        if (!cand) return;
+        await saveCandidate({ ...cand, interviewerId: currentUser.id });
+        const spouse = cand.spouseId ? (candidates || []).find(s => s.id === cand.spouseId) : null;
+        if (spouse && !spouse.interviewerId) {
+          await saveCandidate({ ...spouse, interviewerId: currentUser.id });
+          showToast(`Casal (${getCandidateName(cand)} e ${getCandidateName(spouse)}) atribuído a você!`);
+        } else {
+          showToast(`${getCandidateName(cand)} atribuído a você!`);
+        }
+      };
 
       // Estados de disponibilidade do entrevistador (datas específicas conectadas ao horário)
       const liveUser = useMemo(() => {
@@ -8760,7 +8856,15 @@ Observações: ${notesText || 'Nenhuma'}`;
       }, [liveUser]);
 
       const myCandidates = useMemo(() => {
-        return (candidates || []).filter(c => c.interviewerId === currentUser.id);
+        return (candidates || []).filter(c => {
+          if (c.interviewerId !== currentUser.id) return false;
+          if (c.interviewStatus === 'concluida') return true;
+          return (
+            !!c.schedule?.date &&
+            c.schedule?.status !== 'Reagendar' &&
+            c.schedule?.status !== 'Faltou'
+          );
+        });
       }, [candidates, currentUser.id]);
 
       const myStats = useMemo(() => {
@@ -8775,19 +8879,6 @@ Observações: ${notesText || 'Nenhuma'}`;
         const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
         return { total, scheduled, awaitingSchedule, completed, pct };
       }, [myCandidates]);
-
-      const classStats = useMemo(() => {
-        const total = (candidates || []).length;
-        const completed = (candidates || []).filter(c => c.interviewStatus === 'concluida').length;
-        const scheduled = (candidates || []).filter(
-          c => c.interviewStatus !== 'concluida' && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou'
-        ).length;
-        const awaitingSchedule = (candidates || []).filter(
-          c => c.interviewStatus !== 'concluida' && (!c.schedule?.date || c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou')
-        ).length;
-        const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-        return { total, scheduled, awaitingSchedule, completed, pct };
-      }, [candidates]);
 
       const filteredDashCandidates = useMemo(() => {
         return myCandidates.filter(c => {
@@ -8824,41 +8915,6 @@ Observações: ${notesText || 'Nenhuma'}`;
           label: cand.schedule?.status === 'Reagendar' || cand.schedule?.status === 'Faltou' ? 'Reagendar' : 'Aguardando Agendamento',
           className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-amber-100 text-amber-800 border border-amber-200 shadow-2xs'
         };
-      };
-
-      const unassignedCandidates = useMemo(() => {
-        return (candidates || []).filter(c => {
-          if (c.interviewerId || c.interviewStatus === 'concluida') return false;
-          if (!pullSearchTerm.trim()) return true;
-          const name = getCandidateName(c).toLowerCase();
-          const phone = getCandidatePhone(c).toLowerCase();
-          return name.includes(pullSearchTerm.toLowerCase()) || phone.includes(pullSearchTerm.toLowerCase());
-        });
-      }, [candidates, pullSearchTerm]);
-
-      const handlePullCandidate = async (cand) => {
-        await saveCandidate({
-          ...cand,
-          interviewerId: currentUser.id
-        });
-
-        let pulledCount = 1;
-        if (cand.spouseId) {
-          const spouse = candidates.find(s => s.id === cand.spouseId);
-          if (spouse && !spouse.interviewerId && spouse.interviewStatus !== 'concluida') {
-            await saveCandidate({
-              ...spouse,
-              interviewerId: currentUser.id
-            });
-            pulledCount = 2;
-          }
-        }
-
-        showToast(
-          pulledCount === 2
-            ? `Candidato(a) e cônjuge atribuídos à sua lista de entrevistas!`
-            : `${getCandidateName(cand)} atribuído(a) à sua lista de entrevistas!`
-        );
       };
 
       const handleAddSpecificSlot = () => {
@@ -9006,17 +9062,8 @@ Observações: ${notesText || 'Nenhuma'}`;
                 <div>
                   <span className="text-xs font-bold uppercase tracking-wider text-blue-600 block">Dashboard do Entrevistador</span>
                   <h1 className="text-xl font-bold text-zinc-950 mt-0.5">{activeClass?.name}</h1>
-                  <p className="text-xs text-zinc-500 mt-0.5">Acompanhamento dos seus candidatos atribuídos, agendamentos e evolução das suas entrevistas.</p>
+                  <p className="text-xs text-zinc-500 mt-0.5">Acompanhamento exclusivo das entrevistas atribuídas a você, agendamentos e evolução.</p>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowPullModal(true)}
-                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-2 self-start sm:self-auto shadow-2xs"
-                >
-                  <Icon name="hand" className="w-4 h-4" />
-                  <span>Puxar Entrevista ({unassignedCandidates.length})</span>
-                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -9065,50 +9112,26 @@ Observações: ${notesText || 'Nenhuma'}`;
                 </div>
               </div>
 
-              {/* Termômetros de Entrevistas */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
-                        <Icon name="thermometer" className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h3 className="font-bold text-sm text-zinc-950">Termômetro das Suas Entrevistas</h3>
-                        <p className="text-xs text-zinc-500">Progresso das entrevistas atribuídas a você</p>
-                      </div>
+              {/* Termômetro das Suas Entrevistas */}
+              <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                      <Icon name="thermometer" className="w-4 h-4" />
                     </div>
-                    <span className="text-xl font-extrabold text-blue-700 shrink-0">{myStats.pct}%</span>
+                    <div>
+                      <h3 className="font-bold text-sm text-zinc-950">Termômetro das Suas Entrevistas</h3>
+                      <p className="text-xs text-zinc-500">Progresso das entrevistas atribuídas a você</p>
+                    </div>
                   </div>
-                  <div className="w-full bg-zinc-100 h-4 rounded-full overflow-hidden p-0.5 border border-zinc-200">
-                    <div className="bg-blue-600 h-full rounded-full transition-all duration-500" style={{ width: `${myStats.pct}%` }} />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 font-medium">
-                    <span>{myStats.completed} realizadas de {myStats.total} atribuídas</span>
-                    <span>{myStats.scheduled} agendados • {myStats.awaitingSchedule} aguardando</span>
-                  </div>
+                  <span className="text-xl font-extrabold text-blue-700 shrink-0">{myStats.pct}%</span>
                 </div>
-
-                <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                        <Icon name="users" className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h3 className="font-bold text-sm text-zinc-950">Termômetro Geral da Turma</h3>
-                        <p className="text-xs text-zinc-500">Progresso total de todas as entrevistas da turma</p>
-                      </div>
-                    </div>
-                    <span className="text-xl font-extrabold text-emerald-700 shrink-0">{classStats.pct}%</span>
-                  </div>
-                  <div className="w-full bg-zinc-100 h-4 rounded-full overflow-hidden p-0.5 border border-zinc-200">
-                    <div className="bg-emerald-600 h-full rounded-full transition-all duration-500" style={{ width: `${classStats.pct}%` }} />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 font-medium">
-                    <span>{classStats.completed} realizadas de {classStats.total} inscritos</span>
-                    <span>{classStats.scheduled} agendados • {classStats.awaitingSchedule} aguardando</span>
-                  </div>
+                <div className="w-full bg-zinc-100 h-4 rounded-full overflow-hidden p-0.5 border border-zinc-200">
+                  <div className="bg-blue-600 h-full rounded-full transition-all duration-500" style={{ width: `${myStats.pct}%` }} />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 font-medium">
+                  <span>{myStats.completed} realizadas de {myStats.total} atribuídas</span>
+                  <span>{myStats.scheduled} agendados • {myStats.awaitingSchedule} aguardando</span>
                 </div>
               </div>
 
@@ -9213,17 +9236,9 @@ Observações: ${notesText || 'Nenhuma'}`;
             <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
                 <div>
-                  <h2 className="font-bold text-base text-zinc-950">Suas Entrevistas Atribuídas</h2>
+                  <h2 className="font-bold text-base text-zinc-950">Suas Entrevistas Atribuídas ({myCandidates.length})</h2>
                   <p className="text-xs text-zinc-500">Clique no nome do candidato para ver sua ficha de inscrição ou realize a entrevista.</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowPullModal(true)}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-2 self-start sm:self-auto shadow-2xs"
-                >
-                  <Icon name="hand" className="w-4 h-4" />
-                  <span>Puxar Entrevista ({unassignedCandidates.length})</span>
-                </button>
               </div>
 
               <div className="overflow-x-auto">
@@ -9242,7 +9257,7 @@ Observações: ${notesText || 'Nenhuma'}`;
                     {myCandidates.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="p-8 text-center text-zinc-500 text-xs">
-                          Nenhum candidato atribuído a você nesta turma. Clique em "Puxar Entrevista" para assumir candidatos disponíveis.
+                          Nenhuma entrevista atribuída a você nesta turma no momento.
                         </td>
                       </tr>
                     ) : (
@@ -9282,7 +9297,7 @@ Observações: ${notesText || 'Nenhuma'}`;
                               <WhatsAppButton phone={cPhone} candidateName={cName} compact />
                             </td>
                             <td className="p-3.5">
-                              {spouse ? (
+                              {spouse && spouse.interviewerId === currentUser.id ? (
                                 <button
                                   type="button"
                                   onClick={() => setDetailModalCand(spouse)}
@@ -9291,6 +9306,11 @@ Observações: ${notesText || 'Nenhuma'}`;
                                   <Icon name="heart" className="w-3 h-3 text-rose-600" />
                                   <span>{getCandidateName(spouse).split(' ')[0]}</span>
                                 </button>
+                              ) : spouse ? (
+                                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                  <Icon name="heart" className="w-3 h-3 text-rose-500" />
+                                  <span>{getCandidateName(spouse).split(' ')[0]}</span>
+                                </span>
                               ) : (
                                 <span className="text-xs text-zinc-400">Individual</span>
                               )}
@@ -9589,7 +9609,7 @@ Observações: ${notesText || 'Nenhuma'}`;
             <CandidateDetailModal
               candidate={detailModalCand}
               questions={questions}
-              candidates={candidates}
+              candidates={myCandidates}
               lessons={lessons}
               activeClass={activeClass}
               onClose={() => setDetailModalCand(null)}
