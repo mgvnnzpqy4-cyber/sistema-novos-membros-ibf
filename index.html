@@ -36,6 +36,15 @@
       background-color: #fafafa;
       color: #09090b;
     }
+    input[type="date"],
+    input[type="time"] {
+      max-width: 100%;
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      display: block;
+      -webkit-appearance: none;
+    }
     @media print {
       body * { visibility: hidden; }
       #printable-report, #printable-report * { visibility: visible; }
@@ -741,14 +750,25 @@
       };
 
       const removeClass = async (id) => {
-        setClasses(prev => prev.filter(c => c.id !== id));
+        const remaining = classes.filter(c => c.id !== id);
+        if (remaining.length === 0) {
+          showToast("Não é possível apagar a única turma existente.", "error");
+          return;
+        }
+        setClasses(remaining);
+        if (activeClassId === id) {
+          setActiveClassId(remaining[0].id);
+        }
         if (db) {
           try {
             await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('sys_classes').doc(id).delete();
+            showToast("Turma apagada com sucesso!");
           } catch (e) {
             console.error("Erro ao apagar turma na nuvem:", e);
             showToast("Erro ao apagar turma na nuvem.", "error");
           }
+        } else {
+          showToast("Turma apagada com sucesso!");
         }
       };
 
@@ -1344,11 +1364,17 @@
     }) {
       const [searchTerm, setSearchTerm] = useState('');
       const [detailModalCand, setDetailModalCand] = useState(null);
+      const [showSelfRegQrModal, setShowSelfRegQrModal] = useState(false);
+
+      const selfRegUrl = getSelfRegUrl ? getSelfRegUrl(activeClass?.id) : '';
+      const selfRegQrImageUrl = selfRegUrl
+        ? `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=12&data=${encodeURIComponent(selfRegUrl)}`
+        : '';
 
       const filteredList = useMemo(() => {
-        return candidates.filter(c => {
+        return (candidates || []).filter(c => {
           const name = getCandidateName(c).toLowerCase();
-          const phone = (c.answers?.['q-telefone'] || '').toLowerCase();
+          const phone = getCandidatePhone(c).toLowerCase();
           return name.includes(searchTerm.toLowerCase()) || phone.includes(searchTerm.toLowerCase());
         });
       }, [candidates, searchTerm]);
@@ -1368,7 +1394,7 @@
                   <span className="text-[11px] font-semibold text-zinc-500">({activeClass?.name})</span>
                 </div>
                 <p className="text-xs text-zinc-600 truncate font-mono mt-0.5">
-                  {getSelfRegUrl(activeClass?.id)}
+                  {selfRegUrl}
                 </p>
               </div>
             </div>
@@ -1384,8 +1410,20 @@
               </button>
               <button
                 type="button"
+                onClick={() => setShowSelfRegQrModal(true)}
+                className="px-3.5 py-2 bg-white hover:bg-zinc-100 text-zinc-900 border border-zinc-300 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Icon name="qr-code" className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Gerar QR Code</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
-                  window.open(getSelfRegUrl(activeClass?.id), '_blank');
+                  if (onOpenPublicSelfReg) {
+                    onOpenPublicSelfReg();
+                  } else {
+                    window.open(selfRegUrl, '_blank');
+                  }
                 }}
                 className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
               >
@@ -1395,28 +1433,93 @@
             </div>
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {[
-              { id: 'formulario', label: 'Nova Inscrição', icon: 'user-plus' },
-              { id: 'inscritos', label: `Lista de Inscritos (${candidates.length})`, icon: 'users' }
-            ].map(tab => {
-              const active = integracaoTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setIntegracaoTab(tab.id)}
-                  className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
-                    active ? 'bg-zinc-900 text-white shadow-sm' : 'bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-100 hover:text-zinc-900'
-                  }`}
-                >
-                  <Icon name={tab.icon} className="w-4 h-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+          {showSelfRegQrModal && (
+            <div
+              onClick={() => setShowSelfRegQrModal(false)}
+              className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 no-print"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center"
+              >
+                <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
+                  <div className="text-left">
+                    <h3 className="font-bold text-sm text-zinc-950">QR Code — Autocadastro</h3>
+                    <p className="text-[11px] text-zinc-500">{activeClass?.name}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSelfRegQrModal(false)}
+                    className="p-1 text-zinc-400 hover:text-zinc-900 rounded-lg cursor-pointer"
+                  >
+                    <Icon name="x-circle" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl flex flex-col items-center justify-center space-y-2">
+                  <img
+                    src={selfRegQrImageUrl}
+                    alt="QR Code Autocadastro"
+                    className="w-56 h-56 object-contain rounded-xl bg-white p-2 border border-zinc-200"
+                  />
+                  <span className="text-[11px] text-zinc-500">
+                    Aponte a câmera do celular para abrir o formulário de inscrição.
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copySelfRegLink(activeClass?.id)}
+                    className="flex-1 py-2.5 px-3 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Icon name="copy" className="w-3.5 h-3.5" />
+                    <span>Copiar Link</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSelfRegQrModal(false);
+                      if (onOpenPublicSelfReg) {
+                        onOpenPublicSelfReg();
+                      } else {
+                        window.open(selfRegUrl, '_blank');
+                      }
+                    }}
+                    className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Icon name="external-link" className="w-3.5 h-3.5" />
+                    <span>Abrir Página</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 bg-white border border-zinc-200 rounded-2xl p-2 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setIntegracaoTab('formulario')}
+              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 ${
+                integracaoTab === 'formulario' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+              }`}
+            >
+              <Icon name="file-plus" className="w-4 h-4" />
+              <span>Nova Inscrição</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIntegracaoTab('lista')}
+              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-2 ${
+                integracaoTab === 'lista' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'
+              }`}
+            >
+              <Icon name="users" className="w-4 h-4" />
+              <span>Inscritos na Turma ({(candidates || []).length})</span>
+            </button>
           </div>
 
-          {integracaoTab === 'formulario' && (
+          {integracaoTab === 'formulario' ? (
             <RegistrationView
               activeClass={activeClass}
               questions={questions}
@@ -1426,23 +1529,21 @@
               isSelfService={false}
               formConfig={formConfig}
             />
-          )}
-
-          {integracaoTab === 'inscritos' && (
-            <div className="bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
-              <div className="p-4 sm:p-5 border-b border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          ) : (
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
                 <div>
-                  <h2 className="font-bold text-base text-zinc-950">Inscritos na Turma ({candidates.length})</h2>
-                  <p className="text-xs text-zinc-500">Acompanhe os cadastros e clique no nome para ver detalhes.</p>
+                  <h2 className="font-bold text-base text-zinc-950">Inscritos na Turma ({filteredList.length})</h2>
+                  <p className="text-xs text-zinc-500">Consulte os candidatos cadastrados em {activeClass?.name}.</p>
                 </div>
-                <div className="relative w-full sm:w-72">
+                <div className="relative">
                   <Icon name="search" className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Buscar por nome ou telefone..."
-                    className="w-full pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                    placeholder="Buscar nome ou WhatsApp..."
+                    className="w-full sm:w-56 pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
                   />
                 </div>
               </div>
@@ -1452,24 +1553,22 @@
                   <thead>
                     <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
                       <th className="p-3.5">Candidato</th>
-                      <th className="p-3.5">Turma</th>
                       <th className="p-3.5">WhatsApp</th>
-                      <th className="p-3.5">Vínculo de Casal</th>
-                      <th className="p-3.5">Agendamento</th>
+                      <th className="p-3.5">Vínculo</th>
+                      <th className="p-3.5">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200">
                     {filteredList.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-8 text-center text-zinc-500 text-xs">Nenhum inscrito encontrado.</td>
+                        <td colSpan={4} className="p-8 text-center text-zinc-500 text-xs">Nenhum candidato encontrado.</td>
                       </tr>
                     ) : (
                       filteredList.map(cand => {
-                        const name = getCandidateName(cand);
+                        const cName = getCandidateName(cand);
+                        const cPhone = getCandidatePhone(cand);
                         const photo = getCandidatePhoto(cand, questions);
-                        const phone = getCandidatePhone(cand);
-                        const spouse = cand.spouseId ? candidates.find(c => c.id === cand.spouseId) : null;
-                        const candClass = (classes || []).find(c => c.id === cand.classId) || activeClass;
+                        const spouse = cand.spouseId ? (candidates || []).find(s => s.id === cand.spouseId) : null;
 
                         return (
                           <tr key={cand.id} className="hover:bg-zinc-50/80">
@@ -1478,60 +1577,40 @@
                                 {photo ? (
                                   <img
                                     src={photo}
-                                    alt={name}
-                                    onClick={() => onOpenLightbox(photo, name)}
-                                    className="w-9 h-9 rounded-full object-cover border border-zinc-300 cursor-zoom-in shrink-0"
+                                    alt={cName}
+                                    onClick={() => onOpenLightbox && onOpenLightbox(photo, cName)}
+                                    className="w-9 h-9 rounded-full object-cover border cursor-zoom-in shrink-0"
                                   />
                                 ) : (
-                                  <div className="w-9 h-9 rounded-full bg-zinc-200 text-zinc-700 flex items-center justify-center text-xs font-bold shrink-0">
-                                    {name.slice(0, 2).toUpperCase()}
+                                  <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">
+                                    {cName.slice(0, 2).toUpperCase()}
                                   </div>
                                 )}
-                                <span 
+                                <span
                                   onClick={() => setDetailModalCand(cand)}
                                   className="font-semibold text-zinc-950 cursor-pointer hover:underline"
-                                  title="Clique para ver a ficha completa"
                                 >
-                                  {name}
+                                  {cName}
                                 </span>
                               </div>
                             </td>
                             <td className="p-3.5">
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-100 text-zinc-800 border border-zinc-200">
-                                <Icon name="layers" className="w-3.5 h-3.5 text-zinc-500" />
-                                <span>{candClass?.name || 'Sem turma'}</span>
-                              </span>
-                            </td>
-                            <td className="p-3.5">
-                              <WhatsAppButton phone={phone} candidateName={name} compact />
+                              <WhatsAppButton phone={cPhone} candidateName={cName} compact />
                             </td>
                             <td className="p-3.5">
                               {spouse ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setDetailModalCand(spouse)}
-                                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 hover:bg-rose-200 transition cursor-pointer"
-                                >
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800">
                                   <Icon name="heart" className="w-3 h-3 text-rose-600" />
                                   <span>{getCandidateName(spouse).split(' ')[0]}</span>
-                                </button>
-                              ) : cand.isCouple ? (
-                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
-                                  Aguardando Cônjuge
                                 </span>
                               ) : (
                                 <span className="text-xs text-zinc-400">Individual</span>
                               )}
                             </td>
-                            <td className="p-3.5 text-xs">
-                              {cand.schedule?.date ? (
-                                <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-800 bg-zinc-100 px-3 py-1 rounded-lg">
-                                  <Icon name="calendar-check" className="w-3.5 h-3.5 text-emerald-600" />
-                                  <span>{cand.schedule.date.split('-').reverse().join('/')} às {cand.schedule.time}</span>
-                                </span>
-                              ) : (
-                                <span className="text-xs text-zinc-400">Não agendado</span>
-                              )}
+                            <td className="p-3.5">
+                              <span className={getEvaluationBadgeClass(cand.evaluation || 'Aguardando Entrevista')}>
+                                {cand.evaluation || 'Aguardando Entrevista'}
+                              </span>
                             </td>
                           </tr>
                         );
@@ -1540,1755 +1619,41 @@
                   </tbody>
                 </table>
               </div>
-
-              {detailModalCand && (
-                <CandidateDetailModal
-                  candidate={detailModalCand}
-                  questions={questions}
-                  candidates={candidates}
-                  onClose={() => setDetailModalCand(null)}
-                  onSelectCandidate={(c) => setDetailModalCand(c)}
-                  onOpenLightbox={onOpenLightbox}
-                />
-              )}
             </div>
           )}
-        </div>
-      );
-    }
 
-    // --- DASHBOARD DO ORGANIZADOR ---
-    function OrganizerDashboardView({ activeClass, classes, setActiveClassId, candidates, questions, interviewers, saveCandidate, showToast, onOpenLightbox }) {
-      const [searchTerm, setSearchTerm] = useState('');
-      const [statusFilter, setStatusFilter] = useState('todos');
-      const [selectedCandidateDetail, setSelectedCandidateDetail] = useState(null);
-      const [organizerTab, setOrganizerTab] = useState('dashboard');
-      const [currentCalendarDate, setCurrentCalendarDate] = useState(new Date());
-
-      const stats = useMemo(() => {
-        const total = candidates.length;
-        const completed = candidates.filter(c => c.interviewStatus === 'concluida').length;
-        const scheduled = candidates.filter(
-          c => c.interviewStatus !== 'concluida' && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou'
-        ).length;
-        const awaitingSchedule = candidates.filter(
-          c => c.interviewStatus !== 'concluida' && (!c.schedule?.date || c.schedule?.status === 'Reagendar' || c.schedule?.status === 'Faltou')
-        ).length;
-        const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-        return { total, scheduled, awaitingSchedule, completed, pct };
-      }, [candidates]);
-
-      const filteredCandidates = useMemo(() => {
-        return candidates.filter(c => {
-          const name = getCandidateName(c).toLowerCase();
-          const phone = getCandidatePhone(c).toLowerCase();
-          if (!name.includes(searchTerm.toLowerCase()) && !phone.includes(searchTerm.toLowerCase())) return false;
-
-          const isCompleted = c.interviewStatus === 'concluida';
-          const isScheduled = !isCompleted && !!c.schedule?.date && c.schedule?.status !== 'Reagendar' && c.schedule?.status !== 'Faltou';
-          const isAwaiting = !isCompleted && !isScheduled;
-
-          if (statusFilter === 'realizadas' && !isCompleted) return false;
-          if (statusFilter === 'agendados' && !isScheduled) return false;
-          if (statusFilter === 'aguardando' && !isAwaiting) return false;
-          return true;
-        });
-      }, [candidates, searchTerm, statusFilter]);
-
-      const getOrganizerScheduleBadge = (cand) => {
-        if (cand.interviewStatus === 'concluida') {
-          return {
-            label: 'Entrevista Realizada',
-            className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-emerald-100 text-emerald-800 border border-emerald-200 shadow-2xs'
-          };
-        }
-        if (cand.schedule?.date && cand.schedule?.status !== 'Reagendar' && cand.schedule?.status !== 'Faltou') {
-          const dateBr = cand.schedule.date.split('-').reverse().join('/');
-          return {
-            label: `Agendado (${dateBr}${cand.schedule.time ? ` às ${cand.schedule.time}` : ''})`,
-            className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-sky-100 text-sky-800 border border-sky-200 shadow-2xs'
-          };
-        }
-        return {
-          label: cand.schedule?.status === 'Reagendar' || cand.schedule?.status === 'Faltou' ? 'Reagendar' : 'Aguardando Agendamento',
-          className: 'inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold leading-tight whitespace-nowrap bg-amber-100 text-amber-800 border border-amber-200 shadow-2xs'
-        };
-      };
-
-      return (
-        <div className="space-y-6">
-          <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-blue-600 block">Dashboard do Organizador</span>
-              <h1 className="text-xl font-bold text-zinc-950 mt-0.5">{activeClass?.name}</h1>
-              <p className="text-xs text-zinc-500 mt-0.5">Acompanhamento de inscrições, agendamentos e evolução das entrevistas.</p>
-            </div>
-            
-            <div className="flex items-center gap-2 bg-zinc-100 p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setOrganizerTab('dashboard')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                  organizerTab === 'dashboard' ? 'bg-zinc-900 text-white shadow-xs' : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-              >
-                <Icon name="bar-chart-3" className="w-3.5 h-3.5" />
-                <span>Dashboard & Inscrições</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setOrganizerTab('agenda')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                  organizerTab === 'agenda' ? 'bg-zinc-900 text-white shadow-xs' : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-              >
-                <Icon name="calendar" className="w-3.5 h-3.5" />
-                <span>Agenda de Entrevistas</span>
-              </button>
-            </div>
-          </div>
-
-          {organizerTab === 'dashboard' ? (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div
-                  onClick={() => setStatusFilter('todos')}
-                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
-                    statusFilter === 'todos' ? 'border-zinc-900 ring-1 ring-zinc-900' : 'border-zinc-200 hover:border-zinc-400'
-                  }`}
-                >
-                  <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Inscritos</span>
-                  <span className="text-3xl font-extrabold text-zinc-950 block">{stats.total}</span>
-                  <span className="text-xs text-zinc-500">Total cadastrados na turma</span>
-                </div>
-
-                <div
-                  onClick={() => setStatusFilter('agendados')}
-                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
-                    statusFilter === 'agendados' ? 'border-sky-600 ring-1 ring-sky-600' : 'border-zinc-200 hover:border-sky-400'
-                  }`}
-                >
-                  <span className="text-xs font-bold uppercase tracking-wider text-sky-600">Agendados</span>
-                  <span className="text-3xl font-extrabold text-sky-700 block">{stats.scheduled}</span>
-                  <span className="text-xs text-zinc-500">Com data e horário marcados</span>
-                </div>
-
-                <div
-                  onClick={() => setStatusFilter('aguardando')}
-                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
-                    statusFilter === 'aguardando' ? 'border-amber-600 ring-1 ring-amber-600' : 'border-zinc-200 hover:border-amber-400'
-                  }`}
-                >
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-600">Aguardando Agendamento</span>
-                  <span className="text-3xl font-extrabold text-amber-600 block">{stats.awaitingSchedule}</span>
-                  <span className="text-xs text-zinc-500">Pendentes de marcar horário</span>
-                </div>
-
-                <div
-                  onClick={() => setStatusFilter('realizadas')}
-                  className={`bg-white border rounded-2xl p-5 shadow-sm space-y-1 cursor-pointer transition ${
-                    statusFilter === 'realizadas' ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-zinc-200 hover:border-emerald-400'
-                  }`}
-                >
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">Entrevistas Realizadas</span>
-                  <span className="text-3xl font-extrabold text-emerald-700 block">{stats.completed}</span>
-                  <span className="text-xs text-zinc-500">Entrevistas já concluídas</span>
-                </div>
-              </div>
-
-              {/* Termômetro de Entrevistas */}
-              <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
-                      <Icon name="thermometer" className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="font-bold text-sm text-zinc-950">Termômetro de Entrevistas</h3>
-                      <p className="text-xs text-zinc-500">Progresso de entrevistas realizadas em relação ao total de inscritos</p>
-                    </div>
-                  </div>
-                  <span className="text-xl font-extrabold text-blue-700">{stats.pct}%</span>
-                </div>
-                <div className="w-full bg-zinc-100 h-4 rounded-full overflow-hidden p-0.5 border border-zinc-200">
-                  <div className="bg-blue-600 h-full rounded-full transition-all duration-500" style={{ width: `${stats.pct}%` }} />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 font-medium">
-                  <span>{stats.completed} entrevistas realizadas de {stats.total} inscritos</span>
-                  <span>{stats.scheduled} agendados • {stats.awaitingSchedule} aguardando agendamento</span>
-                </div>
-              </div>
-
-              {/* Lista de Inscrições */}
-              <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-bold text-base text-zinc-950">Lista de Inscritos ({filteredCandidates.length})</h3>
-                    <p className="text-xs text-zinc-500">Acompanhe a situação de agendamento e entre em contato via WhatsApp.</p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="relative">
-                      <Icon name="search" className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Buscar nome..."
-                        className="w-40 pl-9 pr-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
-                      />
-                    </div>
-                    <select
-                      value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value)}
-                      className="bg-zinc-50 border border-zinc-300 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer"
-                    >
-                      <option value="todos">Todos ({stats.total})</option>
-                      <option value="agendados">Agendados ({stats.scheduled})</option>
-                      <option value="aguardando">Aguardando Agendamento ({stats.awaitingSchedule})</option>
-                      <option value="realizadas">Entrevistas Realizadas ({stats.completed})</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                        <th className="p-3.5">Candidato</th>
-                        <th className="p-3.5">WhatsApp</th>
-                        <th className="p-3.5">Entrevistador</th>
-                        <th className="p-3.5">Situação</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200">
-                      {filteredCandidates.length === 0 ? (
-                        <tr>
-                          <td colSpan={4} className="p-8 text-center text-zinc-500 text-xs">Nenhum candidato encontrado.</td>
-                        </tr>
-                      ) : (
-                        filteredCandidates.map(cand => {
-                          const name = getCandidateName(cand);
-                          const photo = getCandidatePhoto(cand, questions);
-                          const phone = getCandidatePhone(cand);
-                          const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
-                          const badge = getOrganizerScheduleBadge(cand);
-
-                          return (
-                            <tr key={cand.id} className="hover:bg-zinc-50/80">
-                              <td className="p-3.5">
-                                <div className="flex items-center gap-3">
-                                  {photo ? (
-                                    <img src={photo} alt={name} onClick={() => onOpenLightbox(photo, name)} className="w-9 h-9 rounded-full object-cover border cursor-zoom-in shrink-0" />
-                                  ) : (
-                                    <div className="w-9 h-9 rounded-full bg-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">{name.slice(0, 2).toUpperCase()}</div>
-                                  )}
-                                  <span
-                                    onClick={() => setSelectedCandidateDetail(cand)}
-                                    className="font-semibold text-zinc-950 cursor-pointer hover:underline"
-                                  >
-                                    {name}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="p-3.5">
-                                <WhatsAppButton phone={phone} candidateName={name} compact />
-                              </td>
-                              <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
-                              <td className="p-3.5">
-                                <span className={badge.className}>{badge.label}</span>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <ScheduleAgendaView
-              candidates={candidates}
-              interviewers={interviewers}
-              saveCandidate={saveCandidate}
-              showToast={showToast}
-              role="organizador"
-              currentCalendarDate={currentCalendarDate}
-              setCurrentCalendarDate={setCurrentCalendarDate}
-              onSelectCandidate={(c) => setSelectedCandidateDetail(c)}
-              showSideCalendar={true}
-            />
-          )}
-
-          {selectedCandidateDetail && (
+          {detailModalCand && (
             <CandidateDetailModal
-              candidate={selectedCandidateDetail}
+              candidate={detailModalCand}
               questions={questions}
               candidates={candidates}
               lessons={[]}
               activeClass={activeClass}
-              onClose={() => setSelectedCandidateDetail(null)}
-              onSelectCandidate={(c) => setSelectedCandidateDetail(c)}
+              onClose={() => setDetailModalCand(null)}
+              onSelectCandidate={(c) => setDetailModalCand(c)}
               onOpenLightbox={onOpenLightbox}
-              isOrganizerRole={true}
+              saveCandidate={onSubmitCandidate}
+              showToast={showToast}
             />
           )}
         </div>
       );
     }
 
-    // --- FORMULÁRIO DE INSCRIÇÃO ---
-    function RegistrationView({ activeClass, questions, existingCandidates, onSubmitCandidate, showToast, isSelfService, formConfig }) {
-      const [answers, setAnswers] = useState({});
-      const [spouseAnswers, setSpouseAnswers] = useState({});
-      const [isCouple, setIsCouple] = useState(false);
-      const [spouseMode, setSpouseMode] = useState('existing');
-      const [spouseSearchTerm, setSpouseSearchTerm] = useState('');
-      const [selectedSpouseId, setSelectedSpouseId] = useState('');
-      const [spousePendingName, setSpousePendingName] = useState('');
-      const [submittedSuccess, setSubmittedSuccess] = useState(false);
-      const [lastSubmittedCandidate, setLastSubmittedCandidate] = useState(null);
-      const [preLinkedPartner, setPreLinkedPartner] = useState(null);
-      const [uploadingField, setUploadingField] = useState(null);
-      const [spouseUploadingField, setSpouseUploadingField] = useState(null);
-      const [cepLoadingMap, setCepLoadingMap] = useState({});
-
-      const availableSpouses = useMemo(() => {
-        return (existingCandidates || []).filter(c => {
-          if (c.spouseId) return false;
-          if (!spouseSearchTerm.trim()) return true;
-          const name = getCandidateName(c).toLowerCase();
-          return name.includes(spouseSearchTerm.toLowerCase());
-        });
-      }, [existingCandidates, spouseSearchTerm]);
-
-      const matchingPendingPartner = useMemo(() => {
-        const typedName = (answers['q-nome'] || '').trim().toLowerCase();
-        if (typedName.length < 4 || preLinkedPartner) return null;
-        return (existingCandidates || []).find(
-          c => c.isCouple && !c.spouseId && c.spousePendingName && c.spousePendingName.trim().toLowerCase() === typedName
-        ) || null;
-      }, [answers, existingCandidates, preLinkedPartner]);
-
-      const handleChange = (qId, val, qType) => {
-        const formatted = qType === 'phone' ? formatPhoneBR(val) : val;
-        setAnswers(prev => ({ ...prev, [qId]: formatted }));
-      };
-
-      const handleSpouseChange = (qId, val, qType) => {
-        const formatted = qType === 'phone' ? formatPhoneBR(val) : val;
-        setSpouseAnswers(prev => ({ ...prev, [qId]: formatted }));
-      };
-
-      const handleAddressFieldChange = async (qId, fieldKey, rawValue, currentAnswers, onChangeHandler, isSpouse = false) => {
-        const currentAddr = (typeof currentAnswers[qId] === 'object' && currentAnswers[qId] !== null)
-          ? { ...currentAnswers[qId] }
-          : { cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' };
-
-        const value = fieldKey === 'cep' ? formatCepBR(rawValue) : rawValue;
-        const updatedAddr = { ...currentAddr, [fieldKey]: value };
-        onChangeHandler(qId, updatedAddr, 'address');
-
-        if (fieldKey === 'cep') {
-          const digits = value.replace(/\D/g, '');
-          if (digits.length === 8) {
-            const loadKey = `${isSpouse ? 'spouse-' : ''}${qId}`;
-            setCepLoadingMap(prev => ({ ...prev, [loadKey]: true }));
-            try {
-              const resp = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
-              if (resp.ok) {
-                const data = await resp.json();
-                if (!data.erro) {
-                  onChangeHandler(qId, {
-                    ...updatedAddr,
-                    cep: value,
-                    rua: data.logradouro || updatedAddr.rua || '',
-                    bairro: data.bairro || updatedAddr.bairro || '',
-                    cidade: data.localidade || updatedAddr.cidade || '',
-                    uf: data.uf || updatedAddr.uf || ''
-                  }, 'address');
-                  showToast('Endereço preenchido automaticamente pelo CEP!');
-                } else {
-                  showToast('CEP não encontrado. Preencha os campos manualmente.', 'error');
-                }
-              }
-            } catch (err) {
-              console.warn('Erro ao consultar ViaCEP:', err);
-            } finally {
-              setCepLoadingMap(prev => ({ ...prev, [loadKey]: false }));
-            }
-          }
-        }
-      };
-
-      const handlePhotoUpload = async (qId, file) => {
-        if (!file) return;
-        try {
-          setUploadingField(qId);
-          const dataUrl = await compressImageFile(file, 640, 0.78);
-          handleChange(qId, dataUrl);
-          showToast('Foto anexada com sucesso!');
-        } catch (err) {
-          showToast('Erro ao processar imagem.', 'error');
-        } finally {
-          setUploadingField(null);
-        }
-      };
-
-      const handleSpousePhotoUpload = async (qId, file) => {
-        if (!file) return;
-        try {
-          setSpouseUploadingField(qId);
-          const dataUrl = await compressImageFile(file, 640, 0.78);
-          handleSpouseChange(qId, dataUrl);
-          showToast('Foto do cônjuge anexada com sucesso!');
-        } catch (err) {
-          showToast('Erro ao processar imagem do cônjuge.', 'error');
-        } finally {
-          setSpouseUploadingField(null);
-        }
-      };
-
-      const isQuestionVisible = (q, currentAnswers) => {
-        if (!q.conditionParentId) return true;
-        const parentVal = currentAnswers[q.conditionParentId];
-        return parentVal === q.conditionValue;
-      };
-
-      // Renderizador recursivo para perguntas e sub-perguntas derivadas em cascata
-      const renderQuestionField = (q, currentAnswers, onChangeHandler, isSpouse = false) => {
-        if (!q) return null;
-        const subq = q.derivedQuestion;
-        const currentVal = currentAnswers[q.id];
-        const hasSubAnswer = currentVal !== undefined && currentVal !== '' && currentVal !== null;
-        
-        let matchesTrigger = true;
-        if (subq && subq.triggerValue && subq.triggerValue.trim() !== '') {
-          matchesTrigger = String(currentVal).trim().toLowerCase() === String(subq.triggerValue).trim().toLowerCase();
-        }
-
-        return (
-          <div key={q.id} className="space-y-3">
-            <div>
-              <label className="block text-sm font-semibold text-zinc-900 mb-1.5">
-                {q.label} {q.required && <span className="text-red-600">*</span>}
-              </label>
-
-              {q.type === 'photo' && (
-                <div className="p-4 rounded-xl border-2 border-dashed border-zinc-300 bg-zinc-50/70">
-                  {currentAnswers[q.id] ? (
-                    <div className="flex items-center gap-4">
-                      <img src={currentAnswers[q.id]} alt="Prévia" className="w-20 h-20 rounded-xl object-cover border" />
-                      <button type="button" onClick={() => onChangeHandler(q.id, '', q.type)} className="px-3 py-1.5 bg-white border border-zinc-300 text-xs font-semibold rounded-lg cursor-pointer">
-                        Remover Foto
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="flex flex-col items-center justify-center py-4 cursor-pointer text-center">
-                      <Icon name="camera" className="w-6 h-6 text-zinc-600 mb-2" />
-                      <span className="text-xs font-semibold text-zinc-900">Clique para enviar foto</span>
-                      <input type="file" accept="image/*" onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        compressImageFile(file, 640, 0.78).then(dataUrl => onChangeHandler(q.id, dataUrl, q.type)).catch(() => showToast('Erro ao processar imagem.', 'error'));
-                      }} className="hidden" />
-                    </label>
-                  )}
-                </div>
-              )}
-
-              {(q.type === 'text' || q.type === 'phone' || q.type === 'date') && (
-                <input
-                  type={q.type === 'phone' ? 'tel' : q.type === 'date' ? 'date' : 'text'}
-                  required={q.required}
-                  value={currentAnswers[q.id] || ''}
-                  onChange={(e) => onChangeHandler(q.id, e.target.value, q.type)}
-                  placeholder={q.type === 'phone' ? '(85) 99999-9999' : 'Sua resposta'}
-                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white transition"
-                />
-              )}
-
-              {q.type === 'textarea' && (
-                <textarea
-                  rows={3}
-                  required={q.required}
-                  value={currentAnswers[q.id] || ''}
-                  onChange={(e) => onChangeHandler(q.id, e.target.value, q.type)}
-                  placeholder="Escreva detalhadamente..."
-                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white transition"
-                />
-              )}
-
-              {q.type === 'select' && (
-                <select
-                  required={q.required}
-                  value={currentAnswers[q.id] || ''}
-                  onChange={(e) => onChangeHandler(q.id, e.target.value, q.type)}
-                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white transition cursor-pointer"
-                >
-                  <option value="">Selecione uma opção...</option>
-                  {(q.options || []).map((opt, idx) => (
-                    <option key={idx} value={opt}>{opt}</option>
-                  ))}
-                </select>
-              )}
-
-              {q.type === 'address' && (() => {
-                const addrVal = (typeof currentAnswers[q.id] === 'object' && currentAnswers[q.id] !== null)
-                  ? currentAnswers[q.id]
-                  : { cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' };
-                const loadKey = `${isSpouse ? 'spouse-' : ''}${q.id}`;
-                const isLoadingCep = !!cepLoadingMap[loadKey];
-
-                return (
-                  <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                          CEP (Opcional — preenche automático)
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={addrVal.cep || ''}
-                            onChange={(e) => handleAddressFieldChange(q.id, 'cep', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
-                            placeholder="00000-000"
-                            className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
-                          />
-                          {isLoadingCep && (
-                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-emerald-600 animate-pulse">
-                              Buscando...
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                          Rua / Logradouro {q.required && <span className="text-red-600">*</span>}
-                        </label>
-                        <input
-                          type="text"
-                          required={q.required}
-                          value={addrVal.rua || ''}
-                          onChange={(e) => handleAddressFieldChange(q.id, 'rua', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
-                          placeholder="Av. / Rua..."
-                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                          Número {q.required && <span className="text-red-600">*</span>}
-                        </label>
-                        <input
-                          type="text"
-                          required={q.required}
-                          value={addrVal.numero || ''}
-                          onChange={(e) => handleAddressFieldChange(q.id, 'numero', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
-                          placeholder="Nº ou S/N"
-                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                          Complemento (Opcional)
-                        </label>
-                        <input
-                          type="text"
-                          value={addrVal.complemento || ''}
-                          onChange={(e) => handleAddressFieldChange(q.id, 'complemento', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
-                          placeholder="Apto, Bloco, Casa..."
-                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                      <div className="sm:col-span-5">
-                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                          Bairro {q.required && <span className="text-red-600">*</span>}
-                        </label>
-                        <input
-                          type="text"
-                          required={q.required}
-                          value={addrVal.bairro || ''}
-                          onChange={(e) => handleAddressFieldChange(q.id, 'bairro', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
-                          placeholder="Bairro"
-                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-5">
-                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                          Cidade {q.required && <span className="text-red-600">*</span>}
-                        </label>
-                        <input
-                          type="text"
-                          required={q.required}
-                          value={addrVal.cidade || ''}
-                          onChange={(e) => handleAddressFieldChange(q.id, 'cidade', e.target.value, currentAnswers, onChangeHandler, isSpouse)}
-                          placeholder="Cidade"
-                          className="w-full px-3.5 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
-                          UF {q.required && <span className="text-red-600">*</span>}
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={2}
-                          required={q.required}
-                          value={addrVal.uf || ''}
-                          onChange={(e) => handleAddressFieldChange(q.id, 'uf', e.target.value.toUpperCase(), currentAnswers, onChangeHandler, isSpouse)}
-                          placeholder="CE"
-                          className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-sm text-zinc-950 uppercase focus:outline-none focus:ring-2 focus:ring-emerald-600 transition"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* Renderização recursiva da pergunta derivada (se preenchida e atender ao gatilho) */}
-            {subq && hasSubAnswer && matchesTrigger && (
-              <div className="pl-4 sm:pl-6 border-l-2 border-emerald-500/50 space-y-3 pt-2">
-                {renderQuestionField(subq, currentAnswers, onChangeHandler, isSpouse)}
-              </div>
-            )}
-          </div>
-        );
-      };
-
-      const handleSubmit = async (e) => {
-        e.preventDefault();
-        const todayStr = new Date().toISOString().split('T')[0];
-        const isNotYetOpen = activeClass?.registrationStartDate && todayStr < activeClass.registrationStartDate;
-        const isDeadlinePassed = activeClass?.registrationDeadline && todayStr > activeClass.registrationDeadline;
-        if (!activeClass?.isOpen || isNotYetOpen || isDeadlinePassed) {
-          showToast(isNotYetOpen ? 'As inscrições para esta turma ainda não foram abertas.' : 'As inscrições para esta turma estão encerradas.', 'error');
-          return;
-        }
-
-        if (isCouple && spouseMode === 'pending') {
-          const nameQ = questions.find(q => q.id === 'q-nome' || q.label.toLowerCase().includes('nome'));
-          let spouseName = nameQ ? (spouseAnswers[nameQ.id] || '').trim() : '';
-          if (!spouseName) {
-            spouseName = (spouseAnswers['q-nome'] || '').trim();
-          }
-          if (!spouseName) {
-            const foundEntry = Object.entries(spouseAnswers).find(([k, v]) => (k.includes('nome') || k === 'name') && typeof v === 'string' && v.trim().length > 1);
-            if (foundEntry) spouseName = foundEntry[1].trim();
-          }
-          const invalidVals = ['sim', 'não', 'nao', 'em breve', 'solteiro', 'casado'];
-          if (!spouseName || invalidVals.includes(spouseName.toLowerCase())) {
-            showToast('Por favor, preencha o Nome Completo válido do cônjuge.', 'error');
-            return;
-          }
-          spouseAnswers['q-nome'] = spouseName;
-        }
-
-        const newId = `cand-${Date.now()}`;
-        let finalIsCouple = isCouple;
-        let finalSpouseId = '';
-        let finalPendingName = '';
-
-        if (preLinkedPartner) {
-          finalIsCouple = true;
-          finalSpouseId = preLinkedPartner.id;
-        } else if (isCouple && spouseMode === 'existing' && selectedSpouseId) {
-          finalIsCouple = true;
-          finalSpouseId = selectedSpouseId;
-        } else if (isCouple && spouseMode === 'pending') {
-          finalIsCouple = true;
-          finalSpouseId = `cand-spouse-${Date.now()}`;
-        } else if (isCouple && spouseMode === 'membro' && spousePendingName.trim()) {
-          finalIsCouple = true;
-          finalPendingName = spousePendingName.trim();
-        } else if (isCouple && spouseMode === 'none') {
-          finalIsCouple = true;
-          finalPendingName = 'Cônjuge não participará do processo';
-        } else if (matchingPendingPartner) {
-          finalIsCouple = true;
-          finalSpouseId = matchingPendingPartner.id;
-        }
-
-        const newCandidate = {
-          id: newId,
-          classId: activeClass.id,
-          createdAt: new Date().toISOString(),
-          isCouple: finalIsCouple,
-          spouseId: spouseMode === 'pending' ? `cand-spouse-${Date.now()}` : finalSpouseId,
-          spousePendingName: finalPendingName,
-          answers,
-          interviewerId: '',
-          interviewStatus: 'pendente',
-          evaluation: 'Aguardando Entrevista',
-          notes: '',
-          schedule: null,
-          attendance: {},
-          attendanceJustified: false
-        };
-
-        if (isCouple && spouseMode === 'pending') {
-          const spouseCandidateId = `cand-spouse-${Date.now()}`;
-          newCandidate.spouseId = spouseCandidateId;
-
-          const spouseCandidateObj = {
-            id: spouseCandidateId,
-            classId: activeClass.id,
-            createdAt: new Date().toISOString(),
-            isCouple: true,
-            spouseId: newId,
-            spousePendingName: '',
-            answers: spouseAnswers,
-            interviewerId: '',
-            interviewStatus: 'pendente',
-            evaluation: 'Aguardando Entrevista',
-            notes: '',
-            schedule: null,
-            attendance: {},
-            attendanceJustified: false
-          };
-
-          await onSubmitCandidate(spouseCandidateObj);
-        }
-
-        const saved = await onSubmitCandidate(newCandidate);
-
-        if (finalSpouseId && spouseMode !== 'pending') {
-          const partner = existingCandidates.find(c => c.id === finalSpouseId) || preLinkedPartner;
-          if (partner) {
-            await onSubmitCandidate({
-              ...partner,
-              isCouple: true,
-              spouseId: newId,
-              spousePendingName: ''
-            });
-          }
-        }
-
-        setLastSubmittedCandidate(saved);
-        setAnswers({});
-        setSpouseAnswers({});
-        setIsCouple(false);
-        setSelectedSpouseId('');
-        setSpouseSearchTerm('');
-        setSpousePendingName('');
-        setPreLinkedPartner(null);
-        setSubmittedSuccess(true);
-        showToast('Inscrição registrada com sucesso!');
-      };
-
-      return (
-        <div className="max-w-2xl mx-auto">
-          <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
-            <div className="h-2 w-full" style={{ backgroundColor: formConfig?.accentColor || '#059669' }} />
-            <div className="p-6 sm:p-8 border-b border-zinc-200 space-y-2.5">
-              <h1 className="text-2xl font-bold text-zinc-950">
-                {formConfig?.customTitle?.trim() || activeClass?.name}
-              </h1>
-              <p className="text-sm text-zinc-600">
-                {formConfig?.subtitle !== undefined ? formConfig.subtitle : 'Preencha atentamente os dados abaixo para o processo de membresia.'}
-              </p>
-              {formConfig?.description && formConfig.description.trim() !== '' && (
-                <div className="mt-3 p-4 rounded-xl bg-zinc-50 border border-zinc-200/80 text-xs sm:text-sm text-zinc-700 leading-relaxed whitespace-pre-line">
-                  {formConfig.description}
-                </div>
-              )}
-            </div>
-
-            {submittedSuccess ? (
-              <div className="p-8 text-center space-y-4">
-                <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
-                  <Icon name="check-circle-2" className="w-8 h-8" />
-                </div>
-                <h3 className="text-xl font-bold text-zinc-950">Inscrição Realizada com Sucesso!</h3>
-                <button
-                  onClick={() => {
-                    setSubmittedSuccess(false);
-                    setLastSubmittedCandidate(null);
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold rounded-lg transition cursor-pointer"
-                >
-                  <Icon name="plus" className="w-4 h-4" />
-                  <span>Realizar Nova Inscrição</span>
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-6">
-                {questions.map((q) => {
-                  if (!isQuestionVisible(q, answers)) return null;
-                  if (q.id === 'q-estado-civil') return null; // Tratado no bloco final de Casado/Solteiro
-
-                  return renderQuestionField(q, answers, handleChange, false);
-                })}
-
-                {/* BLOCO PADRÃO DE INSCRIÇÃO DE CASADO / SOLTEIRO (No final do formulário) */}
-                <div className={`p-5 rounded-2xl space-y-4 border transition ${
-                  !isCouple ? 'bg-sky-50/50 border-sky-200' : 'bg-rose-50/50 border-rose-200'
-                }`}>
-                  <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      !isCouple ? 'bg-sky-100 text-sky-600' : 'bg-rose-100 text-rose-600'
-                    }`}>
-                      <Icon name={!isCouple ? 'user' : 'heart'} className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h3 className="font-bold text-sm text-zinc-950">
-                        {!isCouple ? 'Inscrição de Solteiro' : 'Inscrição de Casado'}
-                      </h3>
-                      <p className="text-xs text-zinc-500">
-                        {!isCouple 
-                          ? 'Preencha seus dados para o processo individual de membresia.' 
-                          : 'As entrevistas são individuais, mas o sistema vincula as duas fichas e organiza os horários.'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsCouple(false);
-                        setSpouseMode('none');
-                        setSelectedSpouseId('');
-                        setSpousePendingName('');
-                        setPreLinkedPartner(null);
-                      }}
-                      className={`py-3 px-4 rounded-xl font-bold text-sm transition cursor-pointer border ${
-                        !isCouple ? 'bg-sky-600 text-white border-sky-600 shadow-sm' : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
-                      }`}
-                    >
-                      Solteiro
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsCouple(true);
-                        setSpouseMode('existing');
-                      }}
-                      className={`py-3 px-4 rounded-xl font-bold text-sm transition cursor-pointer border ${
-                        isCouple ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
-                      }`}
-                    >
-                      Casado
-                    </button>
-                  </div>
-
-                  {isCouple && (
-                    <div className="space-y-3 pt-2 border-t border-rose-200">
-                      <div className="pb-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            // Mantém isCouple = true (Casado), limpa o modo de cônjuge para fechar as opções e rola para o envio
-                            setSpouseMode('none');
-                            setSelectedSpouseId('');
-                            setSpousePendingName('');
-                            setPreLinkedPartner(null);
-                            showToast('Estado civil Casado registrado. Vamos para o envio da inscrição.');
-                            const submitBtn = document.getElementById('submit-registration-btn');
-                            if (submitBtn) {
-                              submitBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                              submitBtn.focus();
-                            }
-                          }}
-                          className="w-full py-2.5 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 text-xs font-bold rounded-lg transition cursor-pointer shadow-xs"
-                        >
-                          Vincular depois
-                        </button>
-                      </div>
-
-                      {spouseMode !== 'none' && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div 
-                            onClick={() => setSpouseMode('existing')}
-                            className={`p-3.5 rounded-xl border cursor-pointer transition ${
-                              spouseMode === 'existing' ? 'bg-white border-rose-600 shadow-2xs' : 'bg-white/60 border-rose-200 hover:bg-white'
-                            }`}
-                          >
-                            <span className="font-bold text-xs text-zinc-950 block">1. Cônjuge já inscrito</span>
-                            <span className="text-[11px] text-zinc-500 block mt-0.5">Vincular ficha existente</span>
-                          </div>
-
-                          <div 
-                            onClick={() => setSpouseMode('pending')}
-                            className={`p-3.5 rounded-xl border cursor-pointer transition ${
-                              spouseMode === 'pending' ? 'bg-white border-rose-600 shadow-2xs' : 'bg-white/60 border-rose-200 hover:bg-white'
-                            }`}
-                          >
-                            <span className="font-bold text-xs text-zinc-950 block">2. Inscrever cônjuge agora</span>
-                            <span className="text-[11px] text-zinc-500 block mt-0.5">Criar ficha e entrevista</span>
-                          </div>
-
-                          <div 
-                            onClick={() => setSpouseMode('membro')}
-                            className={`p-3.5 rounded-xl border cursor-pointer transition ${
-                              spouseMode === 'membro' ? 'bg-white border-rose-600 shadow-2xs' : 'bg-white/60 border-rose-200 hover:bg-white'
-                            }`}
-                          >
-                            <span className="font-bold text-xs text-zinc-950 block">3. Cônjuge já é membro</span>
-                            <span className="text-[11px] text-zinc-500 block mt-0.5">Registrar na ficha</span>
-                          </div>
-
-                          <div 
-                            onClick={() => {
-                              setSpouseMode('none');
-                              setSpousePendingName('Cônjuge não participará do processo');
-                              showToast('Cônjuge não participará selecionado. Estado civil Casado registrado.');
-                              const submitBtn = document.getElementById('submit-registration-btn');
-                              if (submitBtn) {
-                                submitBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                submitBtn.focus();
-                              }
-                            }}
-                            className={`p-3.5 rounded-xl border cursor-pointer transition ${
-                              spousePendingName === 'Cônjuge não participará do processo' ? 'bg-white border-rose-600 shadow-2xs' : 'bg-white/60 border-rose-200 hover:bg-white'
-                            }`}
-                          >
-                            <span className="font-bold text-xs text-zinc-950 block">4. Cônjuge não participará</span>
-                            <span className="text-[11px] text-zinc-500 block mt-0.5">Processo individual</span>
-                          </div>
-                        </div>
-                      )}
-
-                      {spouseMode === 'existing' && (
-                        <div className="space-y-2 pt-2">
-                          {matchingPendingPartner && !preLinkedPartner && (
-                            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-between gap-3 text-xs">
-                              <span className="text-amber-900 font-medium">
-                                Encontramos <strong>{getCandidateName(matchingPendingPartner)}</strong> aguardando vínculo.
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setPreLinkedPartner(matchingPendingPartner)}
-                                className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded"
-                              >
-                                Vincular
-                              </button>
-                            </div>
-                          )}
-
-                          {preLinkedPartner && (
-                            <div className="p-3 bg-emerald-100 border border-emerald-300 rounded-lg flex items-center justify-between text-xs font-bold text-emerald-900">
-                              <span>Vinculado com: {getCandidateName(preLinkedPartner)}</span>
-                              <button type="button" onClick={() => setPreLinkedPartner(null)} className="text-red-600 hover:underline">Remover</button>
-                            </div>
-                          )}
-
-                          {!preLinkedPartner && (
-                            <>
-                              <input
-                                type="text"
-                                value={spouseSearchTerm}
-                                onChange={(e) => setSpouseSearchTerm(e.target.value)}
-                                placeholder="Pesquisar cônjuge por nome..."
-                                className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
-                              />
-                              <select
-                                value={selectedSpouseId}
-                                onChange={(e) => setSelectedSpouseId(e.target.value)}
-                                className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold cursor-pointer"
-                              >
-                                <option value="">Selecione o cônjuge na lista...</option>
-                                {availableSpouses.map(c => (
-                                  <option key={c.id} value={c.id}>{getCandidateName(c)}</option>
-                                ))}
-                              </select>
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      {spouseMode === 'pending' && (
-                        <div className="space-y-4 pt-3 border-t border-rose-200">
-                          <span className="text-xs font-bold text-rose-900 block">Preencha os dados do cônjuge (igual ao formulário de inscrição):</span>
-                          {questions.map((q) => {
-                            if (!isQuestionVisible(q, spouseAnswers)) return null;
-                            if (q.id === 'q-estado-civil') return null;
-
-                            return renderQuestionField(q, spouseAnswers, handleSpouseChange, true);
-                          })}
-                        </div>
-                      )}
-
-                      {spouseMode === 'membro' && (
-                        <div className="pt-2">
-                          <label className="block text-xs font-semibold text-zinc-800 mb-1">Nome Completo do Cônjuge (Já Membro)</label>
-                          <input
-                            type="text"
-                            value={spousePendingName}
-                            onChange={(e) => setSpousePendingName(e.target.value)}
-                            placeholder="Nome do cônjuge..."
-                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  id="submit-registration-btn"
-                  type="submit"
-                  className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm transition shadow-sm cursor-pointer flex items-center justify-center gap-2"
-                >
-                  <Icon name="check-circle-2" className="w-5 h-5" />
-                  <span>Enviar Inscrição Oficial</span>
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    // --- MODAL DE DETALHES DO CANDIDATO ---
-    function CandidateDetailModal({ candidate, questions, candidates, lessons, activeClass, onClose, onSelectCandidate, onOpenLightbox, saveCandidate, showToast, isOrganizerRole, interviewQuestions }) {
-      const [isEditing, setIsEditing] = useState(false);
-      const [editedAnswers, setEditedAnswers] = useState(candidate?.answers || {});
-      const [showInterviewModal, setShowInterviewModal] = useState(false);
-
-      useEffect(() => {
-        setEditedAnswers(candidate?.answers || {});
-        setIsEditing(false);
-        setShowInterviewModal(false);
-      }, [candidate]);
-
-      const name = getCandidateName(candidate);
-      const photo = getCandidatePhoto(candidate, questions);
-      const spouse = candidate.spouseId ? candidates.find(c => c.id === candidate.spouseId) : null;
-      const isInterviewDone = candidate.interviewStatus === 'concluida';
-
-      const { totalLessons, totalCompiled, attendedCount, percent } = calculateAttendanceStats(candidate, lessons);
-      const attendanceThreshold = activeClass?.attendanceThreshold ?? 60;
-      const isLowAttendance = totalCompiled > 0 && percent < attendanceThreshold;
-
-      let effectiveEvaluation = candidate.evaluation || 'Aguardando Entrevista';
-      let evalBoxBg = 'bg-zinc-50 border-zinc-200 text-zinc-900';
-
-      if (isLowAttendance && !candidate.attendanceJustified) {
-        effectiveEvaluation = 'Reprovado por Falta';
-        evalBoxBg = 'bg-red-50 border-red-200 text-red-900';
-      } else if (effectiveEvaluation.startsWith('Reprovado')) {
-        evalBoxBg = 'bg-red-50 border-red-200 text-red-900';
-      } else if (effectiveEvaluation.includes('Discipulado') || effectiveEvaluation.includes('Batismo')) {
-        evalBoxBg = 'bg-sky-50 border-sky-200 text-sky-900';
-      } else if (effectiveEvaluation.startsWith('Aprovado')) {
-        evalBoxBg = 'bg-emerald-50 border-emerald-200 text-emerald-900';
-      } else {
-        evalBoxBg = 'bg-amber-50 border-amber-200 text-amber-900';
-      }
-
-      const handleToggleJustify = async () => {
-        const nextState = !candidate.attendanceJustified;
-        const updated = { ...candidate, attendanceJustified: nextState };
-        await saveCandidate(updated);
-        if (onSelectCandidate) onSelectCandidate(updated);
-        showToast(nextState ? 'Faltas justificadas com sucesso! Status original restaurado.' : 'Justificativa removida.');
-      };
-
-      const handleSaveEditedAnswers = async (e) => {
-        e.preventDefault();
-        const updated = { ...candidate, answers: editedAnswers };
-        await saveCandidate(updated);
-        if (onSelectCandidate) onSelectCandidate(updated);
-        setIsEditing(false);
-        showToast('Dados de inscrição atualizados com sucesso!');
-      };
-
-      return (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
-          <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-            <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-3 min-w-0">
-                {photo ? (
-                  <img
-                    src={photo}
-                    alt={name}
-                    onClick={() => onOpenLightbox && onOpenLightbox(photo, name)}
-                    className="w-10 h-10 rounded-full object-cover border border-zinc-700 cursor-zoom-in shrink-0"
-                  />
-                ) : (
-                  <div className="w-10 h-10 rounded-full bg-zinc-800 text-zinc-200 flex items-center justify-center text-xs font-bold shrink-0">
-                    {name.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <h3 className="font-bold text-base truncate">Ficha de Inscrição: {name}</h3>
-                  {spouse && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectCandidate && onSelectCandidate(spouse)}
-                      className="text-xs text-rose-300 hover:text-rose-200 flex items-center gap-1 mt-0.5 cursor-pointer"
-                    >
-                      <Icon name="heart" className="w-3 h-3" />
-                      <span>Cônjuge: {getCandidateName(spouse)} (ver ficha)</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-              <button onClick={onClose} className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer">
-                <Icon name="x-circle" className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-5 text-sm flex-1">
-              {!isOrganizerRole && (
-                <div className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${evalBoxBg}`}>
-                  <div>
-                    <span className="text-[11px] font-bold uppercase tracking-wider opacity-75 block">Status da Entrevista / Parecer</span>
-                    <span className="font-bold text-sm block mt-0.5">{effectiveEvaluation}</span>
-                    {candidate.notes && <span className="text-xs opacity-85 block mt-1">{candidate.notes}</span>}
-                  </div>
-                  <span className={getEvaluationBadgeClass(effectiveEvaluation)}>
-                    {isInterviewDone ? 'Concluída' : 'Pendente'}
-                  </span>
-                </div>
-              )}
-
-              {lessons && lessons.length > 0 && (
-                <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-zinc-700">Frequência nas Aulas</span>
-                    <span className={`text-xs font-extrabold ${isLowAttendance && !candidate.attendanceJustified ? 'text-red-600' : 'text-emerald-700'}`}>
-                      {totalCompiled === 0
-                        ? `100% Inicial (${totalLessons} aulas aguardando)`
-                        : `${percent}% (${attendedCount}/${totalCompiled} aulas)`}
-                    </span>
-                  </div>
-                  <div className="w-full bg-zinc-200 h-2 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${isLowAttendance && !candidate.attendanceJustified ? 'bg-red-600' : 'bg-emerald-600'}`}
-                      style={{ width: `${percent}%` }}
-                    />
-                  </div>
-                  {isLowAttendance && saveCandidate && (
-                    <div className="pt-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={handleToggleJustify}
-                        className="px-3 py-1 bg-white border border-zinc-300 hover:bg-zinc-100 text-xs font-semibold rounded-lg transition cursor-pointer"
-                      >
-                        {candidate.attendanceJustified ? 'Remover Justificativa de Faltas' : 'Justificar Faltas'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-xs font-bold uppercase tracking-wider text-zinc-500">Respostas do Formulário</span>
-                {saveCandidate && !isEditing && (
-                  <button
-                    type="button"
-                    onClick={() => setIsEditing(true)}
-                    className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer flex items-center gap-1.5"
-                  >
-                    <Icon name="edit-2" className="w-3.5 h-3.5" />
-                    <span>Editar Dados de Inscrição</span>
-                  </button>
-                )}
-              </div>
-
-              {isEditing ? (
-                <form onSubmit={handleSaveEditedAnswers} className="space-y-3">
-                  {questions.map(q => {
-                    if (q.type === 'photo') return null;
-                    const val = editedAnswers[q.id];
-                    return (
-                      <div key={q.id}>
-                        <label className="block text-xs font-semibold text-zinc-700 mb-1">{q.label}</label>
-                        {q.type === 'address' || typeof val === 'object' ? (
-                          <input
-                            type="text"
-                            value={formatAddressDisplay(val)}
-                            onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
-                            className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
-                          />
-                        ) : q.type === 'select' ? (
-                          <select
-                            value={val || ''}
-                            onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
-                            className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
-                          >
-                            <option value="">Selecione...</option>
-                            {(q.options || []).map((opt, idx) => (
-                              <option key={idx} value={opt}>{opt}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            type={q.type === 'date' ? 'date' : 'text'}
-                            value={val || ''}
-                            onChange={(e) => setEditedAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
-                            className="w-full px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-lg text-xs"
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditing(false);
-                        setEditedAnswers(candidate?.answers || {});
-                      }}
-                      className="px-3.5 py-1.5 bg-zinc-100 text-zinc-700 text-xs font-semibold rounded-lg cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-4 py-1.5 bg-emerald-600 text-white text-xs font-semibold rounded-lg cursor-pointer"
-                    >
-                      Salvar Alterações
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div className="space-y-2.5">
-                  {questions.map(q => {
-                    const val = candidate.answers?.[q.id];
-                    if (val === undefined || val === '' || val === null) return null;
-                    if (q.type === 'photo' || String(val).startsWith('data:image')) return null;
-
-                    let displayVal = val;
-                    if (q.type === 'address' || typeof val === 'object') {
-                      displayVal = formatAddressDisplay(val);
-                    } else if (q.type === 'date' || (q.label || '').toLowerCase().includes('nascimento')) {
-                      displayVal = formatDateWithAge(String(val), q.label);
-                    }
-
-                    const subQ = q.derivedQuestion;
-                    const subVal = subQ ? candidate.answers?.[subQ.id] : null;
-
-                    return (
-                      <div key={q.id} className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 space-y-1">
-                        <span className="text-xs font-semibold text-zinc-500 block">{q.label}</span>
-                        <span className="text-sm font-semibold text-zinc-950 block whitespace-pre-line">{displayVal}</span>
-                        {subQ && subVal && (
-                          <div className="mt-2 pt-2 border-t border-zinc-200 text-xs">
-                            <span className="text-zinc-500 block">{subQ.label}:</span>
-                            <span className="font-semibold text-zinc-900">{String(subVal)}</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {isInterviewDone && interviewQuestions && interviewQuestions.length > 0 && candidate.interviewAnswers && (
-                    <div className="pt-4 space-y-2.5">
-                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">Respostas da Entrevista</span>
-                      {interviewQuestions.map(iq => {
-                        const ans = candidate.interviewAnswers?.[iq.id];
-                        if (!ans) return null;
-                        return (
-                          <div key={iq.id} className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/70 space-y-1">
-                            <span className="text-xs font-semibold text-emerald-800 block">{iq.label}</span>
-                            <span className="text-sm font-semibold text-zinc-950 block whitespace-pre-line">{ans}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="p-4 bg-zinc-50 border-t border-zinc-200 flex justify-end">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
-              >
-                Fechar Ficha
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    // --- PORTAL DE AUTO-PRESENÇA DO ALUNO ---
-    function StudentSelfAttendanceView({ activeClass, classes, setActiveClassId, lessons, candidates, onSaveCandidate, showToast }) {
-      const [portalMode, setPortalMode] = useState('presenca'); // 'presenca' | 'justificativa'
-      const [searchQuery, setSearchQuery] = useState('');
-      const [selectedCandidateId, setSelectedCandidateId] = useState('');
-      const [selectedLessonId, setSelectedLessonId] = useState('');
-      const [justificationReason, setJustificationReason] = useState('');
-      const [confirmedSuccess, setConfirmedSuccess] = useState(null);
-
-      const todayStr = getLocalTodayStr();
-
-      // Seleciona automaticamente a aula do dia (ou a próxima aula disponível)
-      useEffect(() => {
-        if (!lessons || lessons.length === 0) {
-          setSelectedLessonId('');
-          return;
-        }
-        const todayLesson = lessons.find(l => l.date === todayStr);
-        if (todayLesson) {
-          setSelectedLessonId(todayLesson.id);
-          return;
-        }
-        const pastOrToday = [...lessons].filter(l => !l.date || l.date <= todayStr);
-        if (pastOrToday.length > 0) {
-          setSelectedLessonId(pastOrToday[pastOrToday.length - 1].id);
-        } else {
-          setSelectedLessonId(lessons[0].id);
-        }
-      }, [lessons, todayStr]);
-
-      const matchingCandidates = useMemo(() => {
-        const term = searchQuery.trim().toLowerCase();
-        if (term.length < 2) return [];
-        const digitsTerm = term.replace(/\D/g, '');
-        return (candidates || []).filter(c => {
-          const name = getCandidateName(c).toLowerCase();
-          const phoneDigits = getCandidatePhone(c).replace(/\D/g, '');
-          const nameMatch = name.includes(term);
-          const phoneMatch = digitsTerm.length >= 4 && phoneDigits.includes(digitsTerm);
-          return nameMatch || phoneMatch;
-        });
-      }, [candidates, searchQuery]);
-
-      const selectedCandidate = useMemo(() => {
-        return (candidates || []).find(c => c.id === selectedCandidateId) || null;
-      }, [candidates, selectedCandidateId]);
-
-      const selectedLesson = useMemo(() => {
-        return (lessons || []).find(l => l.id === selectedLessonId) || null;
-      }, [lessons, selectedLessonId]);
-
-      const isFutureLesson = selectedLesson?.date && selectedLesson.date > todayStr;
-      const alreadyPresent = selectedCandidate && selectedLesson && selectedCandidate.attendance?.[selectedLesson.id] === true;
-      const existingJustification = selectedCandidate && selectedLesson ? selectedCandidate.absenceJustifications?.[selectedLesson.id] : null;
-      const alreadyJustified = selectedCandidate && selectedLesson && (
-        selectedCandidate.attendance?.[selectedLesson.id] === 'justificado' ||
-        existingJustification?.status === 'pendente' ||
-        existingJustification?.status === 'aceita'
-      );
-
-      const handleConfirmPresence = async (e) => {
-        e.preventDefault();
-        if (!selectedCandidate || !selectedLesson) {
-          showToast('Selecione seu nome e a aula.', 'error');
-          return;
-        }
-
-        if (portalMode === 'justificativa') {
-          if (!justificationReason.trim()) {
-            showToast('Descreva o motivo da justificativa da falta.', 'error');
-            return;
-          }
-
-          const updatedJustifications = {
-            ...(selectedCandidate.absenceJustifications || {}),
-            [selectedLesson.id]: {
-              lessonId: selectedLesson.id,
-              lessonNumber: selectedLesson.number,
-              lessonTitle: selectedLesson.title,
-              lessonDate: selectedLesson.date || '',
-              reason: justificationReason.trim(),
-              status: 'pendente',
-              submittedAt: new Date().toISOString()
-            }
-          };
-
-          await onSaveCandidate({
-            ...selectedCandidate,
-            absenceJustifications: updatedJustifications
-          });
-
-          setConfirmedSuccess({
-            mode: 'justificativa',
-            studentName: getCandidateName(selectedCandidate),
-            lessonNumber: selectedLesson.number,
-            lessonTitle: selectedLesson.title,
-            lessonDate: selectedLesson.date,
-            reason: justificationReason.trim()
-          });
-          setJustificationReason('');
-          showToast('Justificativa enviada para análise da coordenação!');
-          return;
-        }
-
-        if (isFutureLesson) {
-          showToast('A presença só pode ser registrada no dia da aula.', 'error');
-          return;
-        }
-
-        const updatedAttendance = {
-          ...(selectedCandidate.attendance || {}),
-          [selectedLesson.id]: true
-        };
-
-        await onSaveCandidate({
-          ...selectedCandidate,
-          attendance: updatedAttendance
-        });
-
-        setConfirmedSuccess({
-          mode: 'presenca',
-          studentName: getCandidateName(selectedCandidate),
-          lessonNumber: selectedLesson.number,
-          lessonTitle: selectedLesson.title,
-          lessonDate: selectedLesson.date
-        });
-        showToast('Presença registrada com sucesso!');
-      };
-
-      return (
-        <div className="max-w-xl mx-auto">
-          <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
-            <div className={`h-2 w-full ${portalMode === 'justificativa' ? 'bg-amber-500' : 'bg-orange-600'}`} />
-            <div className="p-6 sm:p-8 border-b border-zinc-200 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                  portalMode === 'justificativa'
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-orange-100 text-orange-800'
-                }`}>
-                  <Icon name={portalMode === 'justificativa' ? 'file-warning' : 'check-circle-2'} className="w-3.5 h-3.5" />
-                  <span>{portalMode === 'justificativa' ? 'Justificativa de Falta' : 'Check-in de Presença'}</span>
-                </span>
-                {classes && classes.length > 1 && (
-                  <select
-                    value={activeClass?.id || ''}
-                    onChange={(e) => {
-                      setActiveClassId(e.target.value);
-                      setSelectedCandidateId('');
-                      setConfirmedSuccess(null);
-                    }}
-                    className="bg-zinc-100 border border-zinc-200 rounded-lg px-2.5 py-1 text-xs font-semibold text-zinc-800 cursor-pointer"
-                  >
-                    {classes.map(c => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <h1 className="text-2xl font-bold text-zinc-950">{activeClass?.name}</h1>
-              <p className="text-sm text-zinc-600">
-                {portalMode === 'justificativa'
-                  ? 'Localize seu cadastro, selecione a aula e envie sua justificativa de ausência para análise.'
-                  : 'Localize seu cadastro pelo nome ou WhatsApp e confirme sua presença na aula de hoje.'}
-              </p>
-
-              {/* Seletor de Modo: Registrar Presença vs Justificar Falta */}
-              <div className="grid grid-cols-2 gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPortalMode('presenca');
-                    setConfirmedSuccess(null);
-                  }}
-                  className={`py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
-                    portalMode === 'presenca'
-                      ? 'bg-orange-600 text-white border-orange-600 shadow-2xs'
-                      : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
-                  }`}
-                >
-                  <Icon name="check-circle-2" className="w-4 h-4" />
-                  <span>Registrar Presença</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPortalMode('justificativa');
-                    setConfirmedSuccess(null);
-                  }}
-                  className={`py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
-                    portalMode === 'justificativa'
-                      ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
-                      : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
-                  }`}
-                >
-                  <Icon name="file-text" className="w-4 h-4" />
-                  <span>Justificar Falta</span>
-                </button>
-              </div>
-            </div>
-
-            {confirmedSuccess ? (
-              <div className="p-8 text-center space-y-4">
-                <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto ${
-                  confirmedSuccess.mode === 'justificativa'
-                    ? 'bg-amber-100 text-amber-600'
-                    : 'bg-emerald-100 text-emerald-600'
-                }`}>
-                  <Icon name={confirmedSuccess.mode === 'justificativa' ? 'clock' : 'check-circle-2'} className="w-9 h-9" />
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="text-xl font-bold text-zinc-950">
-                    {confirmedSuccess.mode === 'justificativa'
-                      ? 'Justificativa Enviada!'
-                      : 'Presença Confirmada!'}
-                  </h3>
-                  <p className="text-sm text-zinc-600">
-                    Aluno(a): <strong className="text-zinc-900">{confirmedSuccess.studentName}</strong>
-                  </p>
-                  <p className="text-xs text-zinc-500">
-                    Aula #{confirmedSuccess.lessonNumber} — {confirmedSuccess.lessonTitle}
-                    {confirmedSuccess.lessonDate ? ` (${confirmedSuccess.lessonDate.split('-').reverse().join('/')})` : ''}
-                  </p>
-                  {confirmedSuccess.mode === 'justificativa' && (
-                    <div className="mt-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 max-w-md mx-auto">
-                      Sua justificativa foi encaminhada para o administrador. Caso seja aceita, a ausência não será contabilizada como falta.
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmedSuccess(null);
-                    setSelectedCandidateId('');
-                    setSearchQuery('');
-                    setJustificationReason('');
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold rounded-xl transition cursor-pointer"
-                >
-                  <Icon name="user-check" className="w-4 h-4" />
-                  <span>Novo Registro</span>
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleConfirmPresence} className="p-6 sm:p-8 space-y-6">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-700 mb-1.5">
-                    1. Selecione a Aula
-                  </label>
-                  {(!lessons || lessons.length === 0) ? (
-                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                      Nenhuma aula cadastrada para esta turma no momento.
-                    </div>
-                  ) : (
-                    <select
-                      required
-                      value={selectedLessonId}
-                      onChange={(e) => setSelectedLessonId(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-orange-600 cursor-pointer"
-                    >
-                      {lessons.map(l => {
-                        const dateFormatted = l.date ? l.date.split('-').reverse().join('/') : '';
-                        const isToday = l.date === todayStr;
-                        return (
-                          <option key={l.id} value={l.id}>
-                            Aula #{l.number}: {l.title} {dateFormatted ? `(${dateFormatted})` : ''} {isToday ? '— HOJE' : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  )}
-                  {portalMode === 'presenca' && isFutureLesson && (
-                    <p className="text-xs text-amber-700 font-medium mt-1.5 flex items-center gap-1.5">
-                      <Icon name="clock" className="w-3.5 h-3.5 shrink-0" />
-                      <span>Esta aula está agendada para uma data futura. A presença só é compilada no dia da aula.</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-3">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-700">
-                    2. Busque seu Nome ou WhatsApp
-                  </label>
-                  <div className="relative">
-                    <Icon name="search" className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => {
-                        setSearchQuery(e.target.value);
-                        setSelectedCandidateId('');
-                      }}
-                      placeholder="Digite seu nome completo ou telefone..."
-                      className="w-full pl-10 pr-4 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white transition"
-                    />
-                  </div>
-
-                  {searchQuery.trim().length >= 2 && (
-                    <div className="space-y-2 max-h-60 overflow-y-auto pt-1">
-                      {matchingCandidates.length === 0 ? (
-                        <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 text-center text-xs text-zinc-500">
-                          Nenhum aluno encontrado com "{searchQuery}" nesta turma.
-                        </div>
-                      ) : (
-                        matchingCandidates.map(cand => {
-                          const cName = getCandidateName(cand);
-                          const cPhone = getCandidatePhone(cand);
-                          const isSelected = selectedCandidateId === cand.id;
-                          const isAlreadyMarked = selectedLesson && cand.attendance?.[selectedLesson.id] === true;
-                          const candJust = selectedLesson ? cand.absenceJustifications?.[selectedLesson.id] : null;
-                          const isJustifiedBadge = selectedLesson && (
-                            cand.attendance?.[selectedLesson.id] === 'justificado' ||
-                            candJust?.status === 'aceita'
-                          );
-                          const isPendingJustBadge = candJust?.status === 'pendente';
-
-                          return (
-                            <div
-                              key={cand.id}
-                              onClick={() => setSelectedCandidateId(cand.id)}
-                              className={`p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-3 ${
-                                isSelected
-                                  ? 'bg-orange-50 border-orange-600 ring-1 ring-orange-600'
-                                  : 'bg-white border-zinc-200 hover:border-zinc-400'
-                              }`}
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                                  isSelected ? 'bg-orange-600 text-white' : 'bg-zinc-200 text-zinc-700'
-                                }`}>
-                                  {cName.slice(0, 2).toUpperCase()}
-                                </div>
-                                <div className="min-w-0">
-                                  <span className="font-bold text-sm text-zinc-950 block truncate">{cName}</span>
-                                  {cPhone && (
-                                    <span className="text-xs text-zinc-500 block">
-                                      WhatsApp: ••••-{cPhone.replace(/\D/g, '').slice(-4)}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                {isAlreadyMarked ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                                    <Icon name="check" className="w-3 h-3" />
-                                    <span>Já presente</span>
-                                  </span>
-                                ) : isJustifiedBadge ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                                    <Icon name="check" className="w-3 h-3" />
-                                    <span>Falta Justificada</span>
-                                  </span>
-                                ) : isPendingJustBadge ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
-                                    <Icon name="clock" className="w-3 h-3" />
-                                    <span>Em Análise</span>
-                                  </span>
-                                ) : isSelected ? (
-                                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-600 text-white">
-                                    Selecionado
-                                  </span>
-                                ) : (
-                                  <span className="text-xs font-semibold text-zinc-400">Selecionar</span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {portalMode === 'justificativa' && selectedCandidate && (
-                  <div className="space-y-2">
-                    <label className="block text-xs font-bold uppercase tracking-wider text-zinc-700">
-                      3. Motivo da Justificativa <span className="text-red-600">*</span>
-                    </label>
-                    {existingJustification?.status === 'recusada' && (
-                      <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
-                        Uma justificativa anterior para esta aula foi recusada. Você pode enviar uma nova justificativa detalhada abaixo.
-                      </div>
-                    )}
-                    <textarea
-                      rows={3}
-                      required
-                      value={justificationReason}
-                      onChange={(e) => setJustificationReason(e.target.value)}
-                      placeholder="Explique detalhadamente o motivo da sua ausência nesta aula (ex: trabalho, saúde, viagem)..."
-                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:bg-white transition"
-                    />
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={
-                    !selectedCandidate ||
-                    !selectedLesson ||
-                    (portalMode === 'presenca' ? (isFutureLesson || alreadyPresent) : (alreadyPresent || alreadyJustified))
-                  }
-                  className={`w-full py-3 px-4 disabled:bg-zinc-300 disabled:text-zinc-500 text-white font-bold rounded-xl text-sm transition shadow-sm cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2 ${
-                    portalMode === 'justificativa'
-                      ? 'bg-amber-600 hover:bg-amber-700'
-                      : 'bg-orange-600 hover:bg-orange-700'
-                  }`}
-                >
-                  <Icon name={portalMode === 'justificativa' ? 'send' : 'check-circle-2'} className="w-5 h-5" />
-                  <span>
-                    {portalMode === 'justificativa'
-                      ? alreadyPresent
-                        ? 'Você Já Registrou Presença Nesta Aula'
-                        : existingJustification?.status === 'pendente'
-                          ? 'Justificativa já Enviada (Aguardando Aprovação)'
-                          : alreadyJustified
-                            ? 'Falta Já Justificada Nesta Aula'
-                            : 'Enviar Justificativa de Falta'
-                      : alreadyPresent
-                        ? 'Presença Já Registrada Nesta Aula'
-                        : 'Confirmar Minha Presença'}
-                  </span>
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    // --- VISÃO DO PERFIL CURSO ---
-    function CursoView({ activeClass, lessons, candidates, saveLesson, removeLesson, saveCandidate, showToast, questions, candidatesAll, onOpenLightbox, saveClass, getStudentAttendanceUrl, copyStudentAttendanceLink, onOpenPublicStudentAttendance }) {
+    // --- VISÃO DA EQUIPE DE CURSO ---
+    function CursoView({
+      activeClass, lessons, candidates, saveLesson, saveCandidate, showToast,
+      getStudentAttendanceUrl, copyStudentAttendanceLink, onOpenPublicStudentAttendance
+    }) {
       const [cursoSubTab, setCursoSubTab] = useState('chamada');
       const [showQrModal, setShowQrModal] = useState(false);
-      const [editingLesson, setEditingLesson] = useState(null);
-      const [editLessonNumber, setEditLessonNumber] = useState(1);
-      const [editLessonTitle, setEditLessonTitle] = useState('');
-      const [editLessonDate, setEditLessonDate] = useState('');
-
-      const openEditLessonModal = (lesson) => {
-        setEditingLesson(lesson);
-        setEditLessonNumber(lesson.number ?? 1);
-        setEditLessonTitle(lesson.title || '');
-        setEditLessonDate(lesson.date || '');
-      };
-
-      const handleSaveEditedLesson = async (e) => {
-        e.preventDefault();
-        if (!editingLesson || !editLessonTitle.trim()) return;
-        await saveLesson({
-          ...editingLesson,
-          number: Number(editLessonNumber) || editingLesson.number || 1,
-          title: editLessonTitle.trim(),
-          date: editLessonDate
-        });
-        setEditingLesson(null);
-        showToast('Aula atualizada com sucesso!');
-      };
-
-      const attendanceUrl = getStudentAttendanceUrl ? getStudentAttendanceUrl(activeClass?.id) : '';
-      const qrImageUrl = attendanceUrl ? `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=12&data=${encodeURIComponent(attendanceUrl)}` : '';
 
       const markAllPresent = async (lessonId) => {
-        for (const cand of candidates) {
-          const attendance = cand.attendance || {};
-          const updatedAttendance = { ...attendance, [lessonId]: true };
+        for (const cand of (candidates || [])) {
+          const updatedAttendance = { ...(cand.attendance || {}), [lessonId]: true };
           await saveCandidate({ ...cand, attendance: updatedAttendance });
         }
-        showToast('Todos marcados como presentes nesta aula!');
+        showToast('Todos os alunos foram marcados como presentes!');
       };
 
       return (
@@ -3307,7 +1672,7 @@
                     <span className="text-[11px] font-semibold text-zinc-500">({activeClass?.name})</span>
                   </div>
                   <p className="text-xs text-zinc-600 truncate font-mono mt-0.5">
-                    {attendanceUrl}
+                    {getStudentAttendanceUrl(activeClass?.id)}
                   </p>
                 </div>
               </div>
@@ -3333,7 +1698,7 @@
             </div>
           )}
 
-          {showQrModal && (
+          {showQrModal && getStudentAttendanceUrl && (
             <div
               onClick={() => setShowQrModal(false)}
               className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 no-print"
@@ -3355,37 +1720,28 @@
                     <Icon name="x-circle" className="w-5 h-5" />
                   </button>
                 </div>
-
                 <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl flex flex-col items-center justify-center space-y-2">
                   <img
-                    src={qrImageUrl}
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=12&data=${encodeURIComponent(getStudentAttendanceUrl(activeClass?.id))}`}
                     alt="QR Code Presença"
                     className="w-56 h-56 object-contain rounded-xl bg-white p-2 border border-zinc-200"
                   />
-                  <span className="text-[11px] text-zinc-500">
-                    Aponte a câmera do celular para registrar presença na aula.
-                  </span>
+                  <span className="text-[11px] text-zinc-500">Aponte a câmera do celular para registrar presença.</span>
                 </div>
-
-                <div className="flex flex-col sm:flex-row gap-2">
+                <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={() => copyStudentAttendanceLink(activeClass?.id)}
-                    className="flex-1 py-2.5 px-3 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 py-2.5 px-3 bg-zinc-900 text-white text-xs font-semibold rounded-xl cursor-pointer"
                   >
-                    <Icon name="copy" className="w-3.5 h-3.5" />
-                    <span>Copiar Link</span>
+                    Copiar Link
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowQrModal(false);
-                      onOpenPublicStudentAttendance();
-                    }}
-                    className="flex-1 py-2.5 px-3 bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={() => { setShowQrModal(false); onOpenPublicStudentAttendance && onOpenPublicStudentAttendance(); }}
+                    className="flex-1 py-2.5 px-3 bg-orange-600 text-white text-xs font-semibold rounded-xl cursor-pointer"
                   >
-                    <Icon name="external-link" className="w-3.5 h-3.5" />
-                    <span>Abrir Página</span>
+                    Abrir Página
                   </button>
                 </div>
               </div>
@@ -3423,9 +1779,8 @@
 
           {cursoSubTab === 'chamada' ? (
             <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-6">
-              <h3 className="font-bold text-sm uppercase text-zinc-900">Lista de Aulas e Chamada ({lessons.length} aulas)</h3>
-              
-              {lessons.length === 0 ? (
+              <h3 className="font-bold text-sm uppercase text-zinc-900">Lista de Aulas e Chamada ({(lessons || []).length} aulas)</h3>
+              {(lessons || []).length === 0 ? (
                 <p className="text-xs text-zinc-500 text-center py-6">Nenhuma aula cadastrada pela coordenação no momento.</p>
               ) : (
                 <div className="space-y-6">
@@ -3474,7 +1829,7 @@
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                        {candidates.map(cand => {
+                        {(candidates || []).map(cand => {
                           const name = getCandidateName(cand);
                           const attStatus = cand.attendance?.[lesson.id];
                           const compiled = isLessonCompiled(lesson, cand);
@@ -3510,9 +1865,7 @@
 
                           return (
                             <div key={cand.id} className="p-3 bg-white rounded-xl border border-zinc-200 flex items-center justify-between gap-2 shadow-2xs">
-                              <span className="font-semibold text-xs text-zinc-950 truncate">
-                                {name}
-                              </span>
+                              <span className="font-semibold text-xs text-zinc-950 truncate">{name}</span>
                               <button
                                 type="button"
                                 onClick={handleCycleAttendance}
@@ -3547,7 +1900,7 @@
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200">
-                    {candidates.length === 0 ? (
+                    {(candidates || []).length === 0 ? (
                       <tr>
                         <td colSpan={4} className="p-8 text-center text-zinc-500 text-xs">Nenhum aluno inscrito encontrado.</td>
                       </tr>
@@ -3562,9 +1915,7 @@
                         return (
                           <tr key={cand.id} className="hover:bg-zinc-50/80">
                             <td className="p-3.5">
-                              <span className="font-semibold text-zinc-950">
-                                {name}
-                              </span>
+                              <span className="font-semibold text-zinc-950">{name}</span>
                             </td>
                             <td className="p-3.5">
                               <WhatsAppButton phone={phone} candidateName={name} compact />
@@ -3591,79 +1942,817 @@
               </div>
             </div>
           )}
+        </div>
+      );
+    }
 
-          {editingLesson && (
-            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
-              <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
-                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Icon name="edit-2" className="w-4 h-4 text-orange-400" />
-                    <h3 className="font-bold text-base">Editar Aula</h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setEditingLesson(null)}
-                    className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
-                  >
-                    <Icon name="x-circle" className="w-5 h-5" />
-                  </button>
-                </div>
+    // --- FORMULÁRIO DE INSCRIÇÃO / AUTOCADASTRO ---
+    function RegistrationView({ activeClass, questions, existingCandidates, onSubmitCandidate, showToast, isSelfService, formConfig }) {
+      const [answers, setAnswers] = useState({});
+      const [isCouple, setIsCouple] = useState(false);
+      const [spouseName, setSpouseName] = useState('');
+      const [isSubmitting, setIsSubmitting] = useState(false);
+      const [submittedSuccess, setSubmittedSuccess] = useState(false);
 
-                <form onSubmit={handleSaveEditedLesson} className="p-6 space-y-4 text-sm">
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Nº da Aula</label>
+      const accentColor = formConfig?.accentColor || '#059669';
+      const todayStr = getLocalTodayStr();
+      const isNotYetOpen = activeClass?.registrationStartDate && todayStr < activeClass.registrationStartDate;
+      const isDeadlinePassed = activeClass?.registrationDeadline && todayStr > activeClass.registrationDeadline;
+      const isClosed = !activeClass?.isOpen || isNotYetOpen || isDeadlinePassed;
+
+      const handleAddressCepLookup = async (qId, cepDigits, currentAddr) => {
+        if (cepDigits.length !== 8) return;
+        try {
+          const res = await fetch(`https://viacep.com.br/ws/${cepDigits}/json/`);
+          const data = await res.json();
+          if (!data.erro) {
+            setAnswers(prev => ({
+              ...prev,
+              [qId]: {
+                ...(typeof prev[qId] === 'object' ? prev[qId] : currentAddr),
+                cep: formatCepBR(cepDigits),
+                rua: data.logradouro || currentAddr.rua || '',
+                bairro: data.bairro || currentAddr.bairro || '',
+                cidade: data.localidade || currentAddr.cidade || '',
+                uf: data.uf || currentAddr.uf || ''
+              }
+            }));
+          }
+        } catch (err) {
+          console.warn('Erro ViaCEP:', err);
+        }
+      };
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (isClosed) {
+          showToast('As inscrições para esta turma estão encerradas.', 'error');
+          return;
+        }
+        setIsSubmitting(true);
+        try {
+          let matchedSpouseId = '';
+          if (isCouple && spouseName.trim()) {
+            const targetNorm = spouseName.trim().toLowerCase();
+            const foundSpouse = (existingCandidates || []).find(c =>
+              getCandidateName(c).toLowerCase().includes(targetNorm)
+            );
+            if (foundSpouse) {
+              matchedSpouseId = foundSpouse.id;
+            }
+          }
+
+          const newCandId = `cand-${Date.now()}`;
+          const newCand = {
+            id: newCandId,
+            classId: activeClass.id,
+            createdAt: new Date().toISOString(),
+            isCouple,
+            spouseId: matchedSpouseId,
+            spousePendingName: isCouple && !matchedSpouseId ? spouseName.trim() : '',
+            answers,
+            interviewerId: '',
+            interviewStatus: 'pendente',
+            evaluation: 'Aguardando Entrevista',
+            notes: '',
+            schedule: null,
+            attendance: {}
+          };
+
+          await onSubmitCandidate(newCand);
+
+          if (matchedSpouseId) {
+            const spouseObj = (existingCandidates || []).find(c => c.id === matchedSpouseId);
+            if (spouseObj && !spouseObj.spouseId) {
+              await onSubmitCandidate({
+                ...spouseObj,
+                isCouple: true,
+                spouseId: newCandId,
+                spousePendingName: ''
+              });
+            }
+          }
+
+          setAnswers({});
+          setIsCouple(false);
+          setSpouseName('');
+          setSubmittedSuccess(true);
+          showToast('Inscrição realizada com sucesso!');
+        } catch (err) {
+          console.error(err);
+          showToast('Erro ao enviar inscrição.', 'error');
+        } finally {
+          setIsSubmitting(false);
+        }
+      };
+
+      if (isClosed && isSelfService) {
+        return (
+          <div className="bg-white border border-zinc-200 rounded-2xl p-8 text-center space-y-3 shadow-sm">
+            <div className="w-12 h-12 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
+              <Icon name="lock" className="w-6 h-6" />
+            </div>
+            <h2 className="text-lg font-bold text-zinc-950">Inscrições Encerradas</h2>
+            <p className="text-xs text-zinc-500 max-w-md mx-auto">
+              O período de inscrição para <strong>{activeClass?.name}</strong> não está disponível no momento. Procure a secretaria ou a equipe de integração da igreja.
+            </p>
+          </div>
+        );
+      }
+
+      if (submittedSuccess) {
+        return (
+          <div className="bg-white border border-zinc-200 rounded-2xl p-8 text-center space-y-4 shadow-sm">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+              <Icon name="check-circle-2" className="w-7 h-7" />
+            </div>
+            <h2 className="text-xl font-bold text-zinc-950">Inscrição Confirmada!</h2>
+            <p className="text-xs sm:text-sm text-zinc-600 max-w-md mx-auto">
+              Seus dados foram registrados com sucesso em <strong>{activeClass?.name}</strong>. Em breve nossa equipe entrará em contato via WhatsApp.
+            </p>
+            <button
+              type="button"
+              onClick={() => setSubmittedSuccess(false)}
+              className="px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+            >
+              Realizar Nova Inscrição
+            </button>
+          </div>
+        );
+      }
+
+      return (
+        <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="h-2 w-full" style={{ backgroundColor: accentColor }} />
+          <div className="p-6 sm:p-8 border-b border-zinc-200 space-y-2">
+            <h1 className="text-xl sm:text-2xl font-bold text-zinc-950">
+              {formConfig?.customTitle?.trim() || activeClass?.name}
+            </h1>
+            {formConfig?.subtitle && (
+              <p className="text-xs sm:text-sm text-zinc-600">{formConfig.subtitle}</p>
+            )}
+            {formConfig?.description?.trim() && (
+              <div className="mt-3 p-4 rounded-xl bg-zinc-50 border border-zinc-200 text-xs sm:text-sm text-zinc-700 whitespace-pre-line">
+                {formConfig.description}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-5">
+            {(questions || []).map(q => {
+              const val = answers[q.id];
+              const showDerived = q.derivedQuestion && val && String(val).toLowerCase() === String(q.derivedQuestion.triggerValue || '').toLowerCase();
+
+              return (
+                <div key={q.id} className="space-y-2">
+                  <label className="block text-xs sm:text-sm font-bold text-zinc-900">
+                    {q.label} {q.required && <span className="text-red-600">*</span>}
+                  </label>
+
+                  {q.type === 'textarea' ? (
+                    <textarea
+                      rows={3}
+                      required={q.required}
+                      value={val || ''}
+                      onChange={(e) => setAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                      placeholder="Sua resposta"
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                    />
+                  ) : q.type === 'select' ? (
+                    <select
+                      required={q.required}
+                      value={val || ''}
+                      onChange={(e) => setAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900 cursor-pointer"
+                    >
+                      <option value="">Selecione uma opção...</option>
+                      {(q.options || []).map((opt, idx) => (
+                        <option key={idx} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  ) : q.type === 'phone' ? (
+                    <input
+                      type="tel"
+                      required={q.required}
+                      value={val || ''}
+                      onChange={(e) => setAnswers(prev => ({ ...prev, [q.id]: formatPhoneBR(e.target.value) }))}
+                      placeholder="(85) 99999-9999"
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                    />
+                  ) : q.type === 'date' ? (
+                    <input
+                      type="date"
+                      required={q.required}
+                      value={val || ''}
+                      onChange={(e) => setAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                    />
+                  ) : q.type === 'photo' ? (
+                    <div className="space-y-2">
                       <input
-                        type="number"
-                        min="1"
-                        required
-                        value={editLessonNumber}
-                        onChange={(e) => setEditLessonNumber(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                        type="file"
+                        accept="image/*"
+                        required={q.required && !val}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const compressed = await compressImageFile(file);
+                            setAnswers(prev => ({ ...prev, [q.id]: compressed }));
+                          } catch (err) {
+                            showToast('Erro ao processar foto.', 'error');
+                          }
+                        }}
+                        className="w-full text-xs text-zinc-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-zinc-900 file:text-white hover:file:bg-zinc-800 cursor-pointer"
                       />
+                      {val && (
+                        <img src={val} alt="Prévia" className="w-24 h-24 rounded-xl object-cover border border-zinc-200" />
+                      )}
                     </div>
-                    <div className="col-span-2">
-                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Data da Aula</label>
-                      <input
-                        type="date"
-                        required
-                        value={editLessonDate}
-                        onChange={(e) => setEditLessonDate(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Título / Tema da Aula</label>
+                  ) : q.type === 'address' ? (
+                    (() => {
+                      const addr = typeof val === 'object' && val !== null ? val : { cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' };
+                      const updateAddr = (field, fieldVal) => {
+                        setAnswers(prev => ({ ...prev, [q.id]: { ...addr, [field]: fieldVal } }));
+                      };
+                      return (
+                        <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-zinc-600 mb-1">CEP</label>
+                              <input
+                                type="text"
+                                value={addr.cep || ''}
+                                onChange={(e) => {
+                                  const formatted = formatCepBR(e.target.value);
+                                  updateAddr('cep', formatted);
+                                  const digits = formatted.replace(/\D/g, '');
+                                  if (digits.length === 8) handleAddressCepLookup(q.id, digits, addr);
+                                }}
+                                placeholder="00000-000"
+                                className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div className="sm:col-span-2">
+                              <label className="block text-[11px] font-semibold text-zinc-600 mb-1">Rua / Logradouro</label>
+                              <input
+                                type="text"
+                                required={q.required}
+                                value={addr.rua || ''}
+                                onChange={(e) => updateAddr('rua', e.target.value)}
+                                placeholder="Av. / Rua..."
+                                className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-zinc-600 mb-1">Número</label>
+                              <input
+                                type="text"
+                                required={q.required}
+                                value={addr.numero || ''}
+                                onChange={(e) => updateAddr('numero', e.target.value)}
+                                placeholder="Nº"
+                                className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-zinc-600 mb-1">Complemento</label>
+                              <input
+                                type="text"
+                                value={addr.complemento || ''}
+                                onChange={(e) => updateAddr('complemento', e.target.value)}
+                                placeholder="Apto / Bloco"
+                                className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-zinc-600 mb-1">Bairro</label>
+                              <input
+                                type="text"
+                                value={addr.bairro || ''}
+                                onChange={(e) => updateAddr('bairro', e.target.value)}
+                                placeholder="Bairro"
+                                className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-zinc-600 mb-1">Cidade / UF</label>
+                              <input
+                                type="text"
+                                value={[addr.cidade, addr.uf].filter(Boolean).join('/')}
+                                onChange={(e) => updateAddr('cidade', e.target.value)}
+                                placeholder="Fortaleza/CE"
+                                className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
                     <input
                       type="text"
-                      required
-                      value={editLessonTitle}
-                      onChange={(e) => setEditLessonTitle(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold"
+                      required={q.required}
+                      value={val || ''}
+                      onChange={(e) => setAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                      placeholder="Sua resposta"
+                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
                     />
-                  </div>
+                  )}
 
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingLesson(null)}
-                      className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-xl cursor-pointer"
-                    >
-                      Salvar Alterações
-                    </button>
-                  </div>
-                </form>
-              </div>
+                  {showDerived && (
+                    <div className="pl-4 border-l-2 border-emerald-500 pt-2 space-y-1.5">
+                      <label className="block text-xs font-bold text-emerald-950">
+                        {q.derivedQuestion.label} {q.derivedQuestion.required && <span className="text-red-600">*</span>}
+                      </label>
+                      {q.derivedQuestion.type === 'select' ? (
+                        <select
+                          required={q.derivedQuestion.required}
+                          value={answers[q.derivedQuestion.id] || ''}
+                          onChange={(e) => setAnswers(prev => ({ ...prev, [q.derivedQuestion.id]: e.target.value }))}
+                          className="w-full px-3.5 py-2 bg-emerald-50/50 border border-emerald-200 rounded-xl text-xs font-semibold"
+                        >
+                          <option value="">Selecione...</option>
+                          {(q.derivedQuestion.options || []).map((opt, i) => (
+                            <option key={i} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          required={q.derivedQuestion.required}
+                          value={answers[q.derivedQuestion.id] || ''}
+                          onChange={(e) => setAnswers(prev => ({ ...prev, [q.derivedQuestion.id]: e.target.value }))}
+                          placeholder="Sua resposta"
+                          className="w-full px-3.5 py-2 bg-emerald-50/50 border border-emerald-200 rounded-xl text-xs"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-3">
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isCouple}
+                  onChange={(e) => setIsCouple(e.target.checked)}
+                  className="w-4 h-4 rounded text-zinc-900 cursor-pointer"
+                />
+                <span className="text-xs sm:text-sm font-bold text-zinc-900">Estou me inscrevendo em casal (cônjuge também participará)</span>
+              </label>
+
+              {isCouple && (
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">Nome Completo do Cônjuge</label>
+                  <input
+                    type="text"
+                    required={isCouple}
+                    value={spouseName}
+                    onChange={(e) => setSpouseName(e.target.value)}
+                    placeholder="Digite o nome do seu esposo(a)"
+                    className="w-full px-3.5 py-2.5 bg-white border border-zinc-300 rounded-xl text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full py-3 px-6 text-white font-bold text-sm rounded-xl shadow-sm transition cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: accentColor }}
+            >
+              {isSubmitting ? 'Enviando Inscrição...' : 'Concluir Inscrição'}
+            </button>
+          </form>
+        </div>
+      );
+    }
+
+    // --- PORTAL PÚBLICO DE PRESENÇA E JUSTIFICATIVA DO ALUNO ---
+    function StudentSelfAttendanceView({ activeClass, classes, setActiveClassId, lessons, candidates, onSaveCandidate, showToast }) {
+      const [mode, setMode] = useState('presenca');
+      const [selectedLessonId, setSelectedLessonId] = useState('');
+      const [searchQuery, setSearchQuery] = useState('');
+      const [selectedCandId, setSelectedCandId] = useState('');
+      const [justificationReason, setJustificationReason] = useState('');
+      const [doneMessage, setDoneMessage] = useState('');
+
+      useEffect(() => {
+        if (lessons && lessons.length > 0 && !selectedLessonId) {
+          setSelectedLessonId(lessons[0].id);
+        }
+      }, [lessons, selectedLessonId]);
+
+      const matchingCandidates = useMemo(() => {
+        const term = searchQuery.trim().toLowerCase();
+        if (term.length < 2) return [];
+        return (candidates || []).filter(c => {
+          const name = getCandidateName(c).toLowerCase();
+          const phone = getCandidatePhone(c).replace(/\D/g, '');
+          const termDigits = term.replace(/\D/g, '');
+          return name.includes(term) || (termDigits.length >= 4 && phone.includes(termDigits));
+        });
+      }, [candidates, searchQuery]);
+
+      const handleConfirm = async (e) => {
+        e.preventDefault();
+        if (!selectedLessonId || !selectedCandId) {
+          showToast('Selecione a aula e o seu nome na lista.', 'error');
+          return;
+        }
+        const cand = (candidates || []).find(c => c.id === selectedCandId);
+        const lessonObj = (lessons || []).find(l => l.id === selectedLessonId);
+        if (!cand || !lessonObj) return;
+
+        if (mode === 'presenca') {
+          await onSaveCandidate({
+            ...cand,
+            attendance: { ...(cand.attendance || {}), [lessonObj.id]: true }
+          });
+          setDoneMessage(`Presença confirmada para ${getCandidateName(cand)} na Aula #${lessonObj.number} (${lessonObj.title})!`);
+          showToast('Presença registrada com sucesso!');
+        } else {
+          if (!justificationReason.trim()) {
+            showToast('Descreva o motivo da falta.', 'error');
+            return;
+          }
+          await onSaveCandidate({
+            ...cand,
+            absenceJustifications: {
+              ...(cand.absenceJustifications || {}),
+              [lessonObj.id]: {
+                lessonNumber: lessonObj.number,
+                lessonTitle: lessonObj.title,
+                lessonDate: lessonObj.date || '',
+                reason: justificationReason.trim(),
+                status: 'pendente',
+                submittedAt: new Date().toISOString()
+              }
+            }
+          });
+          setDoneMessage(`Justificativa de falta enviada para análise da coordenação (${getCandidateName(cand)} — Aula #${lessonObj.number}).`);
+          showToast('Justificativa enviada com sucesso!');
+        }
+        setJustificationReason('');
+      };
+
+      return (
+        <div className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-4">
+            <div>
+              <h1 className="text-xl font-bold text-zinc-950">Frequência do Aluno</h1>
+              <p className="text-xs text-zinc-500">Registre sua presença na aula ou envie uma justificativa de ausência.</p>
+            </div>
+            {classes && classes.length > 1 && (
+              <select
+                value={activeClass?.id || ''}
+                onChange={(e) => setActiveClassId(e.target.value)}
+                className="bg-zinc-100 border border-zinc-300 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
+              >
+                {classes.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 p-1 bg-zinc-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => { setMode('presenca'); setDoneMessage(''); }}
+              className={`py-2.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
+                mode === 'presenca' ? 'bg-orange-600 text-white shadow-2xs' : 'text-zinc-700 hover:bg-zinc-200/70'
+              }`}
+            >
+              Registrar Presença
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('justificar'); setDoneMessage(''); }}
+              className={`py-2.5 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
+                mode === 'justificar' ? 'bg-amber-600 text-white shadow-2xs' : 'text-zinc-700 hover:bg-zinc-200/70'
+              }`}
+            >
+              Justificar Falta
+            </button>
+          </div>
+
+          {doneMessage && (
+            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
+              <Icon name="check-circle-2" className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{doneMessage}</span>
             </div>
           )}
+
+          <form onSubmit={handleConfirm} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-zinc-700 mb-1">1. Selecione a Aula</label>
+              <select
+                required
+                value={selectedLessonId}
+                onChange={(e) => setSelectedLessonId(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                <option value="">Escolha a aula...</option>
+                {(lessons || []).map(l => (
+                  <option key={l.id} value={l.id}>
+                    Aula #{l.number} — {l.title} {l.date ? `(${l.date.split('-').reverse().join('/')})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-700 mb-1">2. Digite seu Nome ou WhatsApp para localizar seu cadastro</label>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => { setSearchQuery(e.target.value); setSelectedCandId(''); }}
+                placeholder="Digite pelo menos 2 letras do seu nome..."
+                className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
+              />
+              {matchingCandidates.length > 0 && (
+                <div className="mt-2 border border-zinc-200 rounded-xl divide-y divide-zinc-200 overflow-hidden">
+                  {matchingCandidates.map(c => {
+                    const isSel = selectedCandId === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => { setSelectedCandId(c.id); setSearchQuery(getCandidateName(c)); }}
+                        className={`w-full p-3 text-left text-xs flex items-center justify-between transition cursor-pointer ${
+                          isSel ? 'bg-zinc-900 text-white font-bold' : 'bg-white hover:bg-zinc-50 text-zinc-900'
+                        }`}
+                      >
+                        <span>{getCandidateName(c)}</span>
+                        <span className="text-[11px] opacity-75">{getCandidatePhone(c)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {mode === 'justificar' && (
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">3. Motivo da Falta</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={justificationReason}
+                  onChange={(e) => setJustificationReason(e.target.value)}
+                  placeholder="Explique brevemente o motivo da sua ausência..."
+                  className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={!selectedCandId || !selectedLessonId}
+              className={`w-full py-3 px-4 text-white text-xs font-bold rounded-xl transition cursor-pointer disabled:opacity-50 ${
+                mode === 'presenca' ? 'bg-orange-600 hover:bg-orange-700' : 'bg-amber-600 hover:bg-amber-700'
+              }`}
+            >
+              {mode === 'presenca' ? 'Confirmar Minha Presença' : 'Enviar Justificativa de Falta'}
+            </button>
+          </form>
+        </div>
+      );
+    }
+
+    // --- VISÃO DO ORGANIZADOR ---
+    function OrganizerDashboardView({ activeClass, classes, setActiveClassId, candidates, questions, interviewers, saveCandidate, showToast, onOpenLightbox }) {
+      const [orgSubTab, setOrgSubTab] = useState('agenda');
+      const [selectedCandidateDetail, setSelectedCandidateDetail] = useState(null);
+      const [calDate, setCalDate] = useState(new Date());
+
+      return (
+        <div className="space-y-6">
+          <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-wider text-blue-600 block">Painel do Organizador</span>
+              <h2 className="text-base font-bold text-zinc-950">{activeClass?.name}</h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOrgSubTab('agenda')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                  orgSubTab === 'agenda' ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                }`}
+              >
+                Agenda & Agendamentos
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrgSubTab('inscritos')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                  orgSubTab === 'inscritos' ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                }`}
+              >
+                Inscritos ({(candidates || []).length})
+              </button>
+            </div>
+          </div>
+
+          {orgSubTab === 'agenda' ? (
+            <ScheduleAgendaView
+              candidates={candidates}
+              interviewers={interviewers}
+              saveCandidate={saveCandidate}
+              showToast={showToast}
+              role="organizador"
+              currentCalendarDate={calDate}
+              setCurrentCalendarDate={setCalDate}
+              onSelectCandidate={(c) => setSelectedCandidateDetail(c)}
+              showSideCalendar={true}
+            />
+          ) : (
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                    <th className="p-3.5">Candidato</th>
+                    <th className="p-3.5">WhatsApp</th>
+                    <th className="p-3.5">Entrevistador</th>
+                    <th className="p-3.5">Agendamento</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200">
+                  {(candidates || []).map(cand => {
+                    const cName = getCandidateName(cand);
+                    const cPhone = getCandidatePhone(cand);
+                    const intName = interviewers.find(i => i.id === cand.interviewerId)?.name || 'Não atribuído';
+                    return (
+                      <tr key={cand.id} className="hover:bg-zinc-50/80">
+                        <td className="p-3.5">
+                          <span onClick={() => setSelectedCandidateDetail(cand)} className="font-semibold text-zinc-950 cursor-pointer hover:underline">
+                            {cName}
+                          </span>
+                        </td>
+                        <td className="p-3.5">
+                          <WhatsAppButton phone={cPhone} candidateName={cName} compact />
+                        </td>
+                        <td className="p-3.5 text-xs font-semibold text-zinc-700">{intName}</td>
+                        <td className="p-3.5 text-xs text-zinc-600">
+                          {cand.schedule?.date ? `${cand.schedule.date.split('-').reverse().join('/')} às ${cand.schedule.time}` : 'Não agendado'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {selectedCandidateDetail && (
+            <CandidateDetailModal
+              candidate={selectedCandidateDetail}
+              questions={questions}
+              candidates={candidates}
+              lessons={[]}
+              activeClass={activeClass}
+              onClose={() => setSelectedCandidateDetail(null)}
+              onSelectCandidate={(c) => setSelectedCandidateDetail(c)}
+              onOpenLightbox={onOpenLightbox}
+              saveCandidate={saveCandidate}
+              showToast={showToast}
+              isOrganizerRole={true}
+            />
+          )}
+        </div>
+      );
+    }
+
+    // --- MODAL DE DETALHES DO CANDIDATO ---
+    function CandidateDetailModal({
+      candidate, questions, candidates, lessons, activeClass, onClose, onSelectCandidate,
+      onOpenLightbox, saveCandidate, showToast, isOrganizerRole = false, interviewQuestions = []
+    }) {
+      if (!candidate) return null;
+      const name = getCandidateFullName(candidate);
+      const photo = getCandidatePhoto(candidate, questions);
+      const phone = getCandidatePhone(candidate);
+      const spouse = candidate.spouseId ? (candidates || []).find(s => s.id === candidate.spouseId) : null;
+      const { totalCompiled, attendedCount, absenceCount, percent } = calculateAttendanceStats(candidate, lessons);
+
+      return (
+        <div onClick={onClose} className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
+          <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="p-5 bg-zinc-900 text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {photo ? (
+                  <img
+                    src={photo}
+                    alt={name}
+                    onClick={() => onOpenLightbox && onOpenLightbox(photo, name)}
+                    className="w-11 h-11 rounded-full object-cover border border-zinc-700 cursor-zoom-in shrink-0"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-full bg-zinc-800 flex items-center justify-center text-sm font-bold shrink-0">
+                    {name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h3 className="font-bold text-base truncate">{name}</h3>
+                  <p className="text-xs text-zinc-400">{phone || 'Sem telefone'}</p>
+                </div>
+              </div>
+              <button type="button" onClick={onClose} className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer">
+                <Icon name="x-circle" className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 text-sm flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200">
+                <WhatsAppButton phone={phone} candidateName={name} />
+                {spouse && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectCandidate && onSelectCandidate(spouse)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-100 text-rose-800 hover:bg-rose-200 cursor-pointer"
+                  >
+                    <Icon name="heart" className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Cônjuge: {getCandidateName(spouse)}</span>
+                  </button>
+                )}
+              </div>
+
+              {(lessons || []).length > 0 && (
+                <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-zinc-700">Frequência nas Aulas</span>
+                    <span className="text-zinc-950">{percent}% ({attendedCount} de {totalCompiled} aulas • {absenceCount} {absenceCount === 1 ? 'falta' : 'faltas'})</span>
+                  </div>
+                  <div className="w-full bg-zinc-200 h-2 rounded-full overflow-hidden">
+                    <div className="bg-emerald-600 h-full rounded-full" style={{ width: `${percent}%` }} />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <h4 className="font-bold text-xs uppercase tracking-wider text-zinc-500">Respostas da Inscrição</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(questions || []).map(q => {
+                    if (q.type === 'photo') return null;
+                    const rawVal = candidate.answers?.[q.id];
+                    if (rawVal === undefined || rawVal === null || rawVal === '') return null;
+                    const formattedVal = (q.type === 'address' || typeof rawVal === 'object')
+                      ? formatAddressDisplay(rawVal)
+                      : formatDateWithAge(String(rawVal), q.label);
+
+                    return (
+                      <div key={q.id} className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-0.5">
+                        <span className="text-[11px] font-semibold text-zinc-500 block">{q.label}</span>
+                        <span className="text-xs font-bold text-zinc-900 block">{formattedVal}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {!isOrganizerRole && candidate.interviewStatus === 'concluida' && (
+                <div className="space-y-3 pt-3 border-t border-zinc-200">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-xs uppercase tracking-wider text-zinc-500">Resultado da Entrevista</h4>
+                    <span className={getEvaluationBadgeClass(candidate.evaluation)}>{candidate.evaluation}</span>
+                  </div>
+                  {(interviewQuestions || []).map(iq => {
+                    const ans = candidate.interviewAnswers?.[iq.id];
+                    if (!ans) return null;
+                    return (
+                      <div key={iq.id} className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/70 space-y-0.5">
+                        <span className="text-[11px] font-semibold text-emerald-900 block">{iq.label}</span>
+                        <span className="text-xs text-zinc-900 block">{ans}</span>
+                      </div>
+                    );
+                  })}
+                  {candidate.notes && (
+                    <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-700">
+                      <strong>Observações:</strong> {candidate.notes}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 bg-zinc-50 border-t border-zinc-200 flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
         </div>
       );
     }
@@ -5783,7 +4872,7 @@
       const [newClassName, setNewClassName] = useState('');
       const [newClassStartDate, setNewClassStartDate] = useState('');
       const [newClassDeadline, setNewClassDeadline] = useState('');
-
+      const [classToDelete, setClassToDelete] = useState(null);
       const handleCreateClass = async (e) => {
         e.preventDefault();
         if (!newClassName.trim()) return;
@@ -5927,8 +5016,15 @@
                         {classes.length > 1 && (
                           <button
                             type="button"
-                            onClick={() => removeClass(cls.id)}
-                            className="p-2 text-red-400 hover:text-red-300 rounded-lg transition cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setClassToDelete(cls);
+                            }}
+                            className={`p-2 rounded-lg transition cursor-pointer ${
+                              isActive
+                                ? 'text-red-400 hover:text-red-300 hover:bg-white/10'
+                                : 'text-red-600 hover:text-red-700 hover:bg-red-50'
+                            }`}
                             title="Apagar turma"
                           >
                             <Icon name="trash-2" className="w-4 h-4" />
@@ -7142,168 +6238,49 @@ Observações: ${notesText || 'Nenhuma'}`;
             </div>
           </div>
 
-          {/* POPUP (MODAL) DE EDIÇÃO DE PERGUNTA DE INSCRIÇÃO */}
-          {editModalQuestion && (
-            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print">
-              <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-                <div className="p-5 bg-zinc-900 text-white flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Icon name="edit-2" className="w-4 h-4 text-emerald-400" />
-                    <h3 className="font-bold text-base">Editar Pergunta da Inscrição</h3>
+          {classToDelete && (
+            <div
+              onClick={() => setClassToDelete(null)}
+              className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 no-print"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                    <Icon name="alert-triangle" className="w-5 h-5" />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setEditModalQuestion(null)}
-                    className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
-                  >
-                    <Icon name="x-circle" className="w-5 h-5" />
-                  </button>
+                  <div>
+                    <h3 className="font-bold text-base text-zinc-950">Confirmar Exclusão de Turma</h3>
+                    <p className="text-xs text-zinc-500">Esta ação não poderá ser desfeita.</p>
+                  </div>
                 </div>
 
-                <form onSubmit={handleSaveEditModal} className="p-6 overflow-y-auto space-y-4 text-sm">
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Título / Enunciado</label>
-                    <input
-                      type="text"
-                      required
-                      value={editLabel}
-                      onChange={(e) => setEditLabel(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-                    />
-                  </div>
+                <p className="text-sm text-zinc-700">
+                  Deseja realmente apagar a turma <strong>{classToDelete.name}</strong>?
+                </p>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1">Tipo de Campo</label>
-                    <select
-                      value={editType}
-                      onChange={(e) => setEditType(e.target.value)}
-                      disabled={editModalQuestion.isCore}
-                      className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-60"
-                    >
-                      <option value="text">Texto Curto</option>
-                      <option value="textarea">Texto Longo</option>
-                      <option value="phone">Telefone / WhatsApp</option>
-                      <option value="address">Endereço (com busca automática por CEP)</option>
-                      <option value="date">Data</option>
-                      <option value="select">Seleção (Múltipla Escolha)</option>
-                      <option value="photo">Foto (Upload / Câmera)</option>
-                    </select>
-                    {editModalQuestion.isCore && (
-                      <span className="text-[10px] text-zinc-500 block mt-1">
-                        O tipo deste campo essencial do sistema não pode ser alterado.
-                      </span>
-                    )}
-                  </div>
-
-                  {(editModalQuestion.isCore ? editModalQuestion.type : editType) === 'select' && (
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700 mb-1">Opções (separadas por vírgula)</label>
-                      <input
-                        type="text"
-                        value={editOptions}
-                        onChange={(e) => setEditOptions(e.target.value)}
-                        placeholder="Sim, Não, Em breve"
-                        className="w-full px-3.5 py-2.5 bg-zinc-50 border border-zinc-300 rounded-xl text-xs"
-                      />
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <input
-                      type="checkbox"
-                      id="editReqCheckbox"
-                      checked={editRequired}
-                      onChange={(e) => setEditRequired(e.target.checked)}
-                      className="w-4 h-4 rounded text-zinc-900 focus:ring-zinc-900 cursor-pointer"
-                    />
-                    <label htmlFor="editReqCheckbox" className="text-xs font-semibold text-zinc-700 cursor-pointer">
-                      Pergunta obrigatória
-                    </label>
-                  </div>
-
-                  <div className="pt-3 border-t border-zinc-200 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="font-bold text-xs text-zinc-900 block">Pergunta Derivada (Condicional)</span>
-                        <span className="text-[11px] text-zinc-500">Exibir sub-pergunta caso resposta atenda à condição.</span>
-                      </div>
-                      <label className="relative inline-flex items-center cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={editEnableDerived}
-                          onChange={(e) => setEditEnableDerived(e.target.checked)}
-                          className="sr-only peer"
-                        />
-                        <div className="w-9 h-5 bg-zinc-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
-                      </label>
-                    </div>
-
-                    {editEnableDerived && (
-                      <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200 space-y-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Valor Gatilho (Ex: Sim)</label>
-                          <input
-                            type="text"
-                            value={editDerivedTriggerValue}
-                            onChange={(e) => setEditDerivedTriggerValue(e.target.value)}
-                            placeholder="Ex: Sim"
-                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Enunciado da Sub-pergunta</label>
-                          <input
-                            type="text"
-                            value={editDerivedLabel}
-                            onChange={(e) => setEditDerivedLabel(e.target.value)}
-                            placeholder="Ex: Qual a data ou igreja do batismo?"
-                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Tipo da Sub-pergunta</label>
-                          <select
-                            value={editDerivedType}
-                            onChange={(e) => setEditDerivedType(e.target.value)}
-                            className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold cursor-pointer"
-                          >
-                            <option value="text">Texto Curto</option>
-                            <option value="textarea">Texto Longo</option>
-                            <option value="select">Seleção (Múltipla Escolha)</option>
-                          </select>
-                        </div>
-                        {editDerivedType === 'select' && (
-                          <div>
-                            <label className="block text-[11px] font-semibold text-zinc-700 mb-1">Opções da Sub-pergunta (vírgula)</label>
-                            <input
-                              type="text"
-                              value={editDerivedOptions}
-                              onChange={(e) => setEditDerivedOptions(e.target.value)}
-                              placeholder="Opção 1, Opção 2"
-                              className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200">
-                    <button
-                      type="button"
-                      onClick={() => setEditModalQuestion(null)}
-                      className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl transition cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-sm"
-                    >
-                      Salvar Alterações
-                    </button>
-                  </div>
-                </form>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setClassToDelete(null)}
+                    className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-lg transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const targetId = classToDelete.id;
+                      setClassToDelete(null);
+                      await removeClass(targetId);
+                    }}
+                    className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg transition cursor-pointer shadow-sm"
+                  >
+                    Sim, Apagar Turma
+                  </button>
+                </div>
               </div>
             </div>
           )}
