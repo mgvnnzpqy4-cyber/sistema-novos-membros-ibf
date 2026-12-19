@@ -1177,34 +1177,6 @@
                   <Icon name="arrow-right" className="w-4 h-4" />
                 </button>
               </form>
-
-              <div className="pt-3 border-t border-zinc-100 text-center space-y-1">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
-                  <span className={`w-2 h-2 rounded-full ${
-                    cloudStatus === 'connected'
-                      ? 'bg-emerald-500'
-                      : cloudStatus === 'connecting'
-                        ? 'bg-amber-400 animate-pulse'
-                        : 'bg-red-500'
-                  }`} />
-                  <span className={
-                    cloudStatus === 'connected'
-                      ? 'text-emerald-700'
-                      : cloudStatus === 'connecting'
-                        ? 'text-amber-700'
-                        : 'text-red-700'
-                  }>
-                    {cloudStatus === 'connected'
-                      ? 'Nuvem conectada (entrevistas-d50ab)'
-                      : cloudStatus === 'connecting'
-                        ? 'Conectando à nuvem...'
-                        : 'Falha ao conectar na nuvem'}
-                  </span>
-                </div>
-                {cloudError && (
-                  <p className="text-[10px] text-red-600 font-mono break-all">{cloudError}</p>
-                )}
-              </div>
             </div>
           </div>
         );
